@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Facility Dashboard | PulseGrid</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { background-color: #f4f6f9; overflow-x: hidden; }
+        .sidebar { height: 100vh; background: #2c3e50; color: white; padding-top: 20px; }
+        .sidebar .nav-link { color: #adb5bd; margin-bottom: 10px; border-radius: 8px; }
+        .sidebar .nav-link.active { background-color: #e74c3c; color: white; font-weight: bold; }
+        .content-area { padding: 30px; height: 100vh; overflow-y: auto; }
+        .pulse-red { animation: pulse-animation 2s infinite; }
+        @keyframes pulse-animation {
+            0% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(231, 76, 60, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(231, 76, 60, 0); }
+        }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .spin { display: inline-block; animation: spin 1s linear infinite; }
+    </style>
+</head>
+<body>
+
+<div class="row w-100 m-0">
+    <div class="col-md-3 col-lg-2 sidebar d-flex flex-column px-3">
+        <h4 class="text-center text-danger fw-bold mb-4"><i class="bi bi-hospital"></i> PulseFacility</h4>
+        <p class="text-center text-light small" th:text="${facility.facilityName}">Hospital Name</p>
+        <hr class="border-secondary">
+        
+        <ul class="nav nav-pills flex-column mb-auto" id="pills-tab" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active w-100 text-start" data-bs-toggle="pill" data-bs-target="#urgent" type="button">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i> Urgent SOS <span class="badge bg-danger ms-2" th:text="${urgentBroadcasts.size()}">0</span>
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#queue" type="button"><i class="bi bi-list-check me-2"></i> Active Queue</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#assign-rider" type="button"><i class="bi bi-bicycle me-2"></i> Assign Rider</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#track-orders" type="button"><i class="bi bi-geo-alt-fill me-2"></i> Track Orders</button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#inventory" type="button"><i class="bi bi-boxes me-2"></i> Live Inventory</button>
+            </li>
+        </ul>
+        
+        <hr class="border-secondary">
+        <form th:action="@{/logout}" method="post">
+            <button class="btn btn-outline-light w-100 mt-2" type="submit"><i class="bi bi-box-arrow-right me-2"></i> Logout</button>
+        </form>
+    </div>
+
+    <div class="col-md-9 col-lg-10 content-area">
+        
+        <div th:if="${param.success}" class="alert alert-success alert-dismissible fade show">Action successful!<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${param.error}" class="alert alert-danger alert-dismissible fade show">Action failed. Another facility might have claimed it.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+
+        <div class="tab-content">
+            
+            <div class="tab-pane fade show active" id="urgent">
+                <h3 class="fw-bold mb-4 text-danger"><i class="bi bi-broadcast"></i> Network SOS Requests</h3>
+                <div th:if="${urgentBroadcasts.isEmpty()}" class="alert alert-light border">No urgent requests in your sector.</div>
+                
+                <div class="row g-3">
+                    <div class="col-md-6" th:each="sos : ${urgentBroadcasts}">
+                        <div class="card border-danger shadow-sm pulse-red">
+                            <div class="card-body">
+                                <h4 class="fw-bold text-danger" th:text="${sos.requestedItem}">O-Negative Blood</h4>
+                                <p class="text-muted"><i class="bi bi-person"></i> Patient: <span th:text="${sos.patient.name}">John</span><br>Qty: <span th:text="${sos.quantity}">2</span></p>
+                                <form th:action="@{/facility/order/claim/{id}(id=${sos.id})}" method="post">
+                                    <button class="btn btn-danger w-100 fw-bold" type="submit">Claim & Fulfill Now</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="tab-pane fade" id="queue">
+                <h3 class="fw-bold mb-4"><i class="bi bi-list-check"></i> Fulfillment Queue</h3>
+                <table class="table table-hover bg-white rounded shadow-sm">
+                    <thead class="table-dark">
+                        <tr><th>ID</th><th>Item</th><th>Patient</th><th>Status</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="order : ${myOrders}">
+                            <td th:text="${order.id}">#1</td>
+                            <td class="fw-bold" th:text="${order.requestedItem}">Paracetamol</td>
+                            <td th:text="${order.patient.name}">Patient Name</td>
+                            <td>
+                                <span class="badge bg-warning text-dark" th:if="${order.status == 'ACCEPTED_BY_FACILITY'}">Packing...</span>
+                                <span class="badge bg-info" th:if="${order.status == 'READY_FOR_PICKUP'}">Waiting for Rider</span>
+                                <span class="badge bg-purple text-white" th:if="${order.status == 'RIDER_ASSIGNED'}" style="background-color: #6f42c1;">Rider Assigned</span>
+                                <span class="badge bg-primary" th:if="${order.status == 'IN_TRANSIT'}">Rider En Route</span>
+                                <span class="badge bg-success" th:if="${order.status == 'DELIVERED'}">Delivered</span>
+                            </td>
+                            <td>
+                                <form th:if="${order.status == 'ACCEPTED_BY_FACILITY'}" th:action="@{/facility/order/ready/{id}(id=${order.id})}" method="post">
+                                    <button type="submit" class="btn btn-sm btn-success fw-bold">Mark Packed & Ping Riders</button>
+                                </form>
+                                <span th:if="${order.status == 'RIDER_ASSIGNED'}" class="text-muted small">
+                                    <i class="bi bi-person-check"></i> <span th:text="${order.rider.name}">Rider</span>
+                                </span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="tab-pane fade" id="assign-rider">
+                <h3 class="fw-bold mb-4"><i class="bi bi-bicycle"></i> Dispatch Control Center</h3>
+
+                <!-- Connection Status -->
+                <div id="connectionStatus" class="alert alert-secondary py-2 mb-3">
+                    <i class="bi bi-wifi-off"></i> <span id="connectionStatusText">Connecting to real-time updates...</span>
+                </div>
+
+                <div class="row">
+                    <div class="col-md-3">
+                        <div class="card shadow-sm border-0 mb-3">
+                            <div class="card-header bg-primary text-white">
+                                <h5 class="mb-0"><i class="bi bi-list-check"></i> Ready for Dispatch</h5>
+                            </div>
+                            <div class="card-body p-0">
+                                <div class="list-group list-group-flush" id="readyOrders">
+                                    <div th:each="order : ${myOrders}" th:if="${order.status == 'READY_FOR_PICKUP'}">
+                                        <div class="list-group-item order-item" th:data-order-id="${order.id}">
+                                            <div class="d-flex justify-content-between align-items-start">
+                                                <div>
+                                                    <h6 class="mb-1 fw-bold" th:text="${order.requestedItem}">Paracetamol</h6>
+                                                    <p class="mb-1 small text-muted">Order #<span th:text="${order.id}">123</span></p>
+                                                    <p class="mb-0 small"><i class="bi bi-person"></i> <span th:text="${order.patient.name}">Patient</span></p>
+                                                    <p class="mb-0 small text-success" th:if="${order.receiverName != null}">
+                                                        <i class="bi bi-geo-alt"></i> Receiver: <span th:text="${order.receiverName}">Name</span>
+                                                    </p>
+                                                </div>
+                                                <button class="btn btn-sm btn-outline-primary" th:onclick="'selectOrderForAssignment(' + ${order.id} + ')'">Select</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div th:if="${myOrders.isEmpty() or !#lists.contains(myOrders.![status], 'READY_FOR_PICKUP')}" class="list-group-item text-center text-muted">
+                                        No orders ready for dispatch
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="assignmentStatus" class="mb-3"></div>
+                    </div>
+                    <div class="col-md-5">
+                        <div class="card shadow-sm border-0">
+                            <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+                                <h5 class="mb-0"><i class="bi bi-geo-alt"></i> Live Rider Radar</h5>
+                                <button class="btn btn-sm btn-light" onclick="refreshNearbyRiders()">
+                                    <i class="bi bi-arrow-clockwise"></i> Refresh
+                                </button>
+                            </div>
+                            <div class="card-body p-0">
+                                <div id="riderMap" style="height: 400px; width: 100%;" class="border-bottom"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card shadow-sm border-0">
+                            <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+                                <h5 class="mb-0"><i class="bi bi-people-fill"></i> Available Riders <span id="riderCount" class="badge bg-dark ms-2">0</span></h5>
+                            </div>
+                            </div>
+                            <div class="card-body p-0" style="max-height: 400px; overflow-y: auto;">
+                                <div id="riderList" class="list-group list-group-flush">
+                                    <div class="list-group-item text-center text-muted py-4">
+                                        <i class="bi bi-hourglass-split fs-3"></i>
+                                        <p class="mb-0 mt-2">Loading available riders...</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="alert alert-info mt-3 py-2 small">
+                            <i class="bi bi-info-circle"></i> <strong>How to assign a rider:</strong>
+                            <ol class="mb-0 mt-1 ps-3">
+                                <li>Select an order from "Ready for Dispatch"</li>
+                                <li>Click "Assign" on any available rider</li>
+                                <li>Rider will receive a notification to accept</li>
+                            </ol>
+                        </div>
+                        <div class="alert alert-secondary py-2 small">
+                            <i class="bi bi-lightbulb"></i> <strong>No riders showing?</strong> Riders must be logged in and have clicked "Go Online" in their dashboard.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ORDER TRACKING TAB -->
+            <div class="tab-pane fade" id="track-orders">
+                <h3 class="fw-bold mb-4"><i class="bi bi-geo-alt-fill"></i> Live Order Tracking</h3>
+
+                <div class="row g-4">
+                    <!-- Orders with Riders Assigned or In Transit -->
+                    <th:block th:each="order : ${myOrders}">
+                        <div class="col-md-6" th:if="${order.status == 'RIDER_ASSIGNED' || order.status == 'IN_TRANSIT' || order.status == 'PENDING_RIDER_ACCEPTANCE'}">
+                            <div class="card shadow-sm border-0 h-100">
+                                <div class="card-header d-flex justify-content-between align-items-center"
+                                     th:classappend="${order.status == 'IN_TRANSIT'} ? 'bg-primary text-white' : (${order.status == 'RIDER_ASSIGNED'} ? 'bg-success text-white' : 'bg-warning')">
+                                    <h5 class="mb-0 fw-bold">
+                                        <i class="bi bi-box-seam me-2"></i>Order #<span th:text="${order.id}">1</span>
+                                    </h5>
+                                    <span class="badge bg-light text-dark" th:if="${order.status == 'PENDING_RIDER_ACCEPTANCE'}">Pending Rider</span>
+                                    <span class="badge bg-white text-success" th:if="${order.status == 'RIDER_ASSIGNED'}">Rider Assigned</span>
+                                    <span class="badge bg-white text-primary" th:if="${order.status == 'IN_TRANSIT'}">In Transit</span>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row">
+                                        <div class="col-md-5">
+                                            <h6 class="fw-bold text-primary" th:text="${order.requestedItem}">Medicine</h6>
+                                            <p class="mb-2 small"><i class="bi bi-box"></i> Qty: <span th:text="${order.quantity}">1</span></p>
+                                            <p class="mb-2 small"><i class="bi bi-person"></i> Patient: <span th:text="${order.patient.name}">Name</span></p>
+                                            <p class="mb-2 small" th:if="${order.receiverName != null}">
+                                                <i class="bi bi-geo-alt text-success"></i> Receiver: <span th:text="${order.receiverName}">Name</span>
+                                            </p>
+
+                                            <!-- Rider Info -->
+                                            <div th:if="${order.rider != null}" class="bg-light p-2 rounded mt-3">
+                                                <h6 class="fw-bold text-success mb-2"><i class="bi bi-bicycle"></i> Rider</h6>
+                                                <p class="mb-1 small fw-bold" th:text="${order.rider.name}">Rider Name</p>
+                                                <p class="mb-1 small">
+                                                    <i class="bi bi-telephone"></i> <span th:text="${order.rider.mobileNumber}">Phone</span>
+                                                </p>
+                                                <a th:href="|tel:${order.rider.mobileNumber}|" class="btn btn-sm btn-outline-success mt-1">
+                                                    <i class="bi bi-telephone-fill"></i> Call
+                                                </a>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-7">
+                                            <!-- Live Tracking Map -->
+                                            <div th:id="|trackMap-${order.id}|"
+                                                 th:data-order-id="${order.id}"
+                                                 th:data-rider-id="${order.rider != null ? order.rider.id : ''}"
+                                                 th:data-drop-lat="${order.dropOffLatitude}"
+                                                 th:data-drop-lng="${order.dropOffLongitude}"
+                                                 th:data-status="${order.status}"
+                                                 style="height: 200px; border-radius: 8px;"
+                                                 class="border shadow-sm order-tracking-map"></div>
+
+                                            <!-- Status Timeline -->
+                                            <div class="mt-2 small">
+                                                <div class="d-flex align-items-center mb-1">
+                                                    <span class="badge bg-success me-2">✓</span>
+                                                    <span>Order Packed</span>
+                                                </div>
+                                                <div class="d-flex align-items-center mb-1" th:classappend="${order.status == 'PENDING_RIDER_ACCEPTANCE'} ? 'text-muted' : ''">
+                                                    <span th:class="${order.rider != null} ? 'badge bg-success me-2' : 'badge bg-secondary me-2'" th:text="${order.rider != null} ? '✓' : '○'">○</span>
+                                                    <span>Rider Assigned</span>
+                                                </div>
+                                                <div class="d-flex align-items-center mb-1" th:classappend="${order.status != 'IN_TRANSIT'} ? 'text-muted' : ''">
+                                                    <span th:class="${order.status == 'IN_TRANSIT'} ? 'badge bg-success me-2' : 'badge bg-secondary me-2'" th:text="${order.status == 'IN_TRANSIT'} ? '✓' : '○'">○</span>
+                                                    <span>Picked Up & In Transit</span>
+                                                </div>
+                                                <div class="d-flex align-items-center text-muted">
+                                                    <span class="badge bg-secondary me-2">○</span>
+                                                    <span>Delivered</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </th:block>
+
+                    <!-- No orders message -->
+                    <div class="col-12" th:if="${#lists.isEmpty(myOrders.?[status == 'RIDER_ASSIGNED' || status == 'IN_TRANSIT' || status == 'PENDING_RIDER_ACCEPTANCE'])}">
+                        <div class="alert alert-light border text-center py-5">
+                            <i class="bi bi-truck fs-1 text-muted"></i>
+                            <h5 class="mt-3 text-muted">No orders currently being delivered</h5>
+                            <p class="text-muted mb-0">When riders pick up orders, they will appear here for live tracking.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recently Delivered Orders -->
+                <h4 class="fw-bold mt-5 mb-3"><i class="bi bi-check-circle-fill text-success"></i> Recently Delivered</h4>
+                <div class="table-responsive">
+                    <table class="table table-hover bg-white rounded shadow-sm">
+                        <thead class="table-success">
+                            <tr>
+                                <th>Order ID</th>
+                                <th>Item</th>
+                                <th>Patient</th>
+                                <th>Rider</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <th:block th:each="order : ${myOrders}">
+                                <tr th:if="${order.status == 'DELIVERED'}">
+                                    <td>#<span th:text="${order.id}">1</span></td>
+                                    <td class="fw-bold" th:text="${order.requestedItem}">Item</td>
+                                    <td th:text="${order.patient.name}">Patient</td>
+                                    <td th:text="${order.rider != null ? order.rider.name : 'N/A'}">Rider</td>
+                                    <td><span class="badge bg-success"><i class="bi bi-check-circle"></i> Delivered</span></td>
+                                </tr>
+                            </th:block>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="tab-pane fade" id="inventory">
+                <div class="row">
+                    <div class="col-md-8">
+                        <h3 class="fw-bold mb-4"><i class="bi bi-boxes"></i> Live Stock</h3>
+                        <table class="table bg-white shadow-sm rounded">
+                            <thead class="table-light"><tr><th>Item Name</th><th>Quantity</th><th>Price (₹)</th></tr></thead>
+                            <tbody>
+                                <tr th:each="item : ${inventory}">
+                                    <td class="fw-bold" th:text="${item.itemName}">Blood</td>
+                                    <td th:text="${item.quantity}">10</td>
+                                    <td th:text="${item.price}">500.0</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card shadow-sm border-0 bg-light p-3">
+                            <h5 class="fw-bold">Add New Stock</h5>
+                            <form th:action="@{/facility/inventory/add}" method="post">
+                                <input type="text" name="itemName" class="form-control mb-2" placeholder="Item Name (e.g. O-Negative)" required>
+                                <input type="number" name="quantity" class="form-control mb-2" placeholder="Quantity" required>
+                                <input type="number" name="price" step="0.01" class="form-control mb-3" placeholder="Price (₹)" required>
+                                <button type="submit" class="btn btn-dark w-100">Add to Grid</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.5.1/sockjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+<script th:inline="javascript">
+    var riderMap = null;
+    var riderMarkers = {};
+    var nearbyRiders = [];
+    var selectedOrderId = null;
+    var facilityLat = /*[[${facility.latitude}]]*/ null;
+    var facilityLng = /*[[${facility.longitude}]]*/ null;
+    var stompClient = null;
+    var radiusCircle = null;
+    var mapInitialized = false;
+
+    // Default coordinates (India center) if facility location is missing
+    var DEFAULT_LAT = 20.5937;
+    var DEFAULT_LNG = 78.9629;
+
+    // Check if facility has valid coordinates
+    function hasValidCoordinates() {
+        return facilityLat !== null && facilityLng !== null &&
+               facilityLat !== 0 && facilityLng !== 0 &&
+               !isNaN(facilityLat) && !isNaN(facilityLng);
+    }
+
+    // Custom bike icon for riders
+    var bikeIcon = L.divIcon({
+        className: 'rider-marker',
+        html: '<div style="background: #28a745; border-radius: 50%; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-bicycle text-white" style="font-size: 18px;"></i></div>',
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+        popupAnchor: [0, -20]
+    });
+
+    var busyBikeIcon = L.divIcon({
+        className: 'rider-marker-busy',
+        html: '<div style="background: #dc3545; border-radius: 50%; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-bicycle text-white" style="font-size: 18px;"></i></div>',
+        iconSize: [36, 36],
+        iconAnchor: [18, 18],
+        popupAnchor: [0, -20]
+    });
+
+    function initRiderMap() {
+        if (mapInitialized) {
+            if (riderMap) riderMap.invalidateSize();
+            return;
+        }
+
+        var mapContainer = document.getElementById('riderMap');
+        if (!mapContainer) {
+            console.error('Map container not found');
+            return;
+        }
+
+        // Check for valid coordinates
+        if (!hasValidCoordinates()) {
+            // Show warning but still initialize map with default coordinates
+            mapContainer.innerHTML = '';
+            var warningDiv = document.createElement('div');
+            warningDiv.className = 'alert alert-warning m-2';
+            warningDiv.innerHTML = '<i class="bi bi-exclamation-triangle"></i> <strong>Location Not Set:</strong> Your facility location is not configured. Please update your profile with your location coordinates. Showing all available riders.';
+
+            // Insert warning before the map
+            mapContainer.parentNode.insertBefore(warningDiv, mapContainer);
+
+            // Use default coordinates
+            facilityLat = DEFAULT_LAT;
+            facilityLng = DEFAULT_LNG;
+        }
+
+        riderMap = L.map('riderMap').setView([facilityLat, facilityLng], hasValidCoordinates() ? 14 : 5);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(riderMap);
+
+        // Add 5km radius circle only if valid coordinates
+        if (hasValidCoordinates()) {
+            radiusCircle = L.circle([facilityLat, facilityLng], {
+                color: '#28a745',
+                fillColor: '#28a745',
+                fillOpacity: 0.1,
+                radius: 5000 // 5km in meters
+            }).addTo(riderMap);
+
+            // Add facility marker (hospital icon)
+            L.marker([facilityLat, facilityLng], {
+                icon: L.divIcon({
+                    className: 'facility-marker',
+                    html: '<div style="background: #dc3545; border-radius: 50%; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-hospital-fill text-white" style="font-size: 22px;"></i></div>',
+                    iconSize: [44, 44],
+                    iconAnchor: [22, 22]
+                })
+            }).addTo(riderMap).bindPopup('<b>Your Facility</b>');
+        }
+
+        mapInitialized = true;
+
+        // Connect to WebSocket for real-time rider updates
+        connectWebSocket();
+
+        // Fetch initial nearby riders from API
+        refreshNearbyRiders();
+    }
+
+    function connectWebSocket() {
+        var socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+
+        // Update connection status
+        updateConnectionStatus('connecting');
+
+        stompClient.connect({}, function(frame) {
+            console.log('Facility connected to Rider Radar');
+            updateConnectionStatus('connected');
+
+            // Subscribe to nearby-riders topic
+            stompClient.subscribe('/topic/nearby-riders', function(message) {
+                var riderData = JSON.parse(message.body);
+                updateRiderOnMap(riderData);
+            });
+
+            stompClient.subscribe('/topic/global-riders', function(message) {
+                var riderData = JSON.parse(message.body);
+                updateRiderOnMap(riderData);
+            });
+        }, function(error) {
+            console.log('WebSocket error, reconnecting in 5s...');
+            updateConnectionStatus('disconnected');
+            setTimeout(connectWebSocket, 5000);
+        });
+    }
+
+    // Update connection status indicator
+    function updateConnectionStatus(status) {
+        var statusEl = document.getElementById('connectionStatus');
+        var statusText = document.getElementById('connectionStatusText');
+
+        if (!statusEl || !statusText) return;
+
+        switch(status) {
+            case 'connected':
+                statusEl.className = 'alert alert-success py-2 mb-3';
+                statusText.innerHTML = '<i class="bi bi-wifi"></i> Connected - Receiving real-time rider updates';
+                break;
+            case 'connecting':
+                statusEl.className = 'alert alert-warning py-2 mb-3';
+                statusText.innerHTML = '<i class="bi bi-arrow-repeat spin"></i> Connecting to real-time updates...';
+                break;
+            case 'disconnected':
+                statusEl.className = 'alert alert-danger py-2 mb-3';
+                statusText.innerHTML = '<i class="bi bi-wifi-off"></i> Disconnected - Reconnecting...';
+                break;
+        }
+    }
+
+    // Fetch nearby riders from API
+    function refreshNearbyRiders() {
+        // Use different endpoint based on whether facility has valid coordinates
+        var endpoint = hasValidCoordinates() ? '/facility/nearby-riders' : '/facility/all-available-riders';
+
+        fetch(endpoint)
+            .then(response => {
+                if (!response.ok) {
+                    // Fallback to nearby-riders endpoint
+                    return fetch('/facility/nearby-riders').then(r => r.json());
+                }
+                return response.json();
+            })
+            .then(riders => {
+                console.log('Fetched ' + riders.length + ' riders');
+                nearbyRiders = riders;
+                renderRiderList(riders);
+                renderRidersOnMap(riders);
+
+                // If no riders found, show helpful message
+                if (riders.length === 0) {
+                    showNoRidersHelp();
+                }
+            })
+            .catch(error => {
+                console.error('Error fetching riders:', error);
+                showNoRidersHelp();
+            });
+    }
+
+    // Show helpful message when no riders are available
+    function showNoRidersHelp() {
+        var listContainer = document.getElementById('riderList');
+        listContainer.innerHTML = `
+            <div class="list-group-item text-center text-muted py-4">
+                <i class="bi bi-bicycle fs-1 text-secondary"></i>
+                <p class="mb-2 mt-3 fw-bold">No Riders Online</p>
+                <p class="small mb-0">Riders need to:</p>
+                <ul class="small text-start ms-3 mt-2">
+                    <li>Login to Rider Dashboard</li>
+                    <li>Click "Go Online" button</li>
+                    <li>Allow location access</li>
+                </ul>
+                <button class="btn btn-outline-primary btn-sm mt-3" onclick="refreshNearbyRiders()">
+                    <i class="bi bi-arrow-clockwise"></i> Refresh
+                </button>
+            </div>
+        `;
+        document.getElementById('riderCount').textContent = '0';
+    }
+
+    // Render rider list (sorted by distance) - only show available riders
+    function renderRiderList(riders) {
+        var listContainer = document.getElementById('riderList');
+        var countBadge = document.getElementById('riderCount');
+
+        // Filter out busy riders - only show available ones
+        var availableRiders = riders.filter(rider => !rider.isBusy);
+
+        countBadge.textContent = availableRiders.length;
+
+        if (availableRiders.length === 0) {
+            showNoRidersHelp();
+            return;
+        }
+
+        // Sort by distance if available, otherwise by name
+        availableRiders.sort((a, b) => {
+            if (a.distanceKm != null && b.distanceKm != null) {
+                return a.distanceKm - b.distanceKm;
+            }
+            if (a.distanceKm != null) return -1;
+            if (b.distanceKm != null) return 1;
+            return (a.riderName || '').localeCompare(b.riderName || '');
+        });
+
+        var html = '';
+        availableRiders.forEach((rider, index) => {
+            var distanceText = rider.distanceKm ? rider.distanceKm.toFixed(2) + ' km away' : 'Location available';
+
+            html += `
+                <div class="list-group-item rider-list-item" data-rider-id="${rider.riderId}">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center mb-1">
+                                <span class="badge bg-primary me-2">#${index + 1}</span>
+                                <h6 class="mb-0 fw-bold">${rider.riderName || 'Unknown'}</h6>
+                            </div>
+                            <p class="mb-1 small">
+                                <i class="bi bi-telephone text-primary"></i> ${rider.riderMobile || 'N/A'}
+                            </p>
+                            <p class="mb-0 small">
+                                <i class="bi bi-geo-alt text-warning"></i> <strong>${distanceText}</strong>
+                                <span class="ms-2 text-success">● Available</span>
+                            </p>
+                        </div>
+                        <button class="btn btn-success btn-sm" onclick="assignRiderFromList(${rider.riderId}, '${rider.riderName || 'Rider'}', '${rider.riderMobile || ''}')">
+                            <i class="bi bi-send"></i> Assign
+                        </button>
+                    </div>
+                </div>
+            `;
+        });
+
+        listContainer.innerHTML = html;
+    }
+
+    // Render riders on map
+    function renderRidersOnMap(riders) {
+        riders.forEach(rider => {
+            updateRiderOnMap(rider);
+        });
+    }
+
+    // Update single rider on map
+    function updateRiderOnMap(riderData) {
+        var riderId = riderData.riderId;
+        var lat = riderData.latitude;
+        var lng = riderData.longitude;
+        var name = riderData.riderName || 'Unknown';
+        var mobile = riderData.riderMobile || 'N/A';
+        var distance = riderData.distanceKm ? riderData.distanceKm.toFixed(2) + ' km' : 'N/A';
+        var isBusy = riderData.isBusy || false;
+
+        // Skip if rider has no location
+        if (!lat || !lng || isNaN(lat) || isNaN(lng)) {
+            console.log('Rider ' + riderId + ' has no valid location');
+            return;
+        }
+
+        // Calculate distance if not provided and facility has valid coordinates
+        if (!riderData.distanceKm && hasValidCoordinates()) {
+            var d = haversineDistance(facilityLat, facilityLng, lat, lng);
+            distance = d.toFixed(2) + ' km';
+            riderData.distanceKm = d;
+            // Only filter by distance if we have valid facility coordinates
+            if (d > 5) {
+                if (riderMarkers[riderId]) {
+                    riderMap.removeLayer(riderMarkers[riderId]);
+                    delete riderMarkers[riderId];
+                }
+                return;
+            }
+        }
+
+        // If rider is busy, remove from map and list
+        if (isBusy) {
+            if (riderMarkers[riderId]) {
+                riderMap.removeLayer(riderMarkers[riderId]);
+                delete riderMarkers[riderId];
+            }
+            // Update nearbyRiders list and re-render
+            nearbyRiders = nearbyRiders.filter(r => r.riderId !== riderId);
+            renderRiderList(nearbyRiders);
+            return;
+        }
+
+        // Update or add to nearbyRiders list
+        var existingIndex = nearbyRiders.findIndex(r => r.riderId === riderId);
+        if (existingIndex >= 0) {
+            nearbyRiders[existingIndex] = riderData;
+        } else {
+            nearbyRiders.push(riderData);
+        }
+
+        var icon = bikeIcon; // Only available riders reach this point
+
+        var popupContent = `
+            <div style="min-width: 180px;">
+                <h6 class="fw-bold mb-2"><i class="bi bi-person-circle text-primary"></i> ${name}</h6>
+                <p class="mb-1 small"><i class="bi bi-telephone-fill text-success"></i> ${mobile}</p>
+                <p class="mb-2 small"><i class="bi bi-geo-alt text-warning"></i> ${distance} away</p>
+                <button class="btn btn-success btn-sm w-100 fw-bold" onclick="assignRiderFromList(${riderId}, '${name}', '${mobile}')">
+                    <i class="bi bi-check-circle"></i> Assign Order
+                </button>
+            </div>
+        `;
+
+        if (riderMarkers[riderId]) {
+            riderMarkers[riderId].setLatLng([lat, lng]);
+            riderMarkers[riderId].setIcon(icon);
+            riderMarkers[riderId].setPopupContent(popupContent);
+        } else {
+            var marker = L.marker([lat, lng], { icon: icon }).addTo(riderMap);
+            marker.bindPopup(popupContent);
+            riderMarkers[riderId] = marker;
+        }
+
+        riderMarkers[riderId].lastUpdate = Date.now();
+
+        // Re-render the rider list to include this updated rider
+        renderRiderList(nearbyRiders);
+    }
+
+    // Haversine distance calculation
+    function haversineDistance(lat1, lon1, lat2, lon2) {
+        var R = 6371;
+        var dLat = (lat2 - lat1) * Math.PI / 180;
+        var dLon = (lon2 - lon1) * Math.PI / 180;
+        var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon/2) * Math.sin(dLon/2);
+        var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        return R * c;
+    }
+
+    // Clean up stale markers and refresh nearby riders list
+    setInterval(function() {
+        var now = Date.now();
+        for (var riderId in riderMarkers) {
+            if (now - riderMarkers[riderId].lastUpdate > 30000) {
+                riderMap.removeLayer(riderMarkers[riderId]);
+                delete riderMarkers[riderId];
+            }
+        }
+
+        // Remove stale riders from nearbyRiders list
+        nearbyRiders = nearbyRiders.filter(rider => {
+            var marker = riderMarkers[rider.riderId];
+            return marker && (now - marker.lastUpdate <= 30000);
+        });
+
+        // Refresh nearby riders from server to get the latest status
+        refreshNearbyRiders();
+    }, 30000);
+
+    function selectOrderForAssignment(orderId) {
+        selectedOrderId = orderId;
+
+        document.querySelectorAll('#readyOrders .order-item').forEach(item => {
+            item.classList.remove('border-primary', 'bg-light', 'border-3');
+        });
+
+        var selectedItem = document.querySelector('.order-item[data-order-id="' + orderId + '"]');
+        if (selectedItem) {
+            selectedItem.classList.add('border-primary', 'bg-light', 'border-3');
+        }
+
+        var statusDiv = document.getElementById('assignmentStatus');
+        statusDiv.innerHTML = '<div class="alert alert-success py-2"><i class="bi bi-check-circle"></i> Order #' + orderId + ' selected. Choose a rider from the list or map.</div>';
+    }
+
+    function assignRiderFromList(riderId, riderName, riderMobile) {
+        if (!selectedOrderId) {
+            alert('Please select an order first from the "Ready for Dispatch" list on the left.');
+            return;
+        }
+
+        if (confirm('Send order request to rider "' + riderName + '" (Mobile: ' + riderMobile + ')?')) {
+            // Use the new request-rider endpoint that sends via WebSocket
+            fetch('/facility/order/request-rider?orderId=' + selectedOrderId + '&riderId=' + riderId, {
+                method: 'POST'
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    alert('Order request sent to rider! Waiting for acceptance...');
+                    var statusDiv = document.getElementById('assignmentStatus');
+                    statusDiv.innerHTML = '<div class="alert alert-warning py-2"><i class="bi bi-hourglass-split"></i> Waiting for rider to accept...</div>';
+                } else {
+                    alert(data.message || 'Failed to send request');
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Network error. Please try again.');
+            });
+        }
+    }
+
+    // Legacy function for backward compatibility
+    function assignRiderToOrder(riderId, riderName, riderMobile) {
+        assignRiderFromList(riderId, riderName, riderMobile);
+    }
+
+    // Initialize map when assign-rider tab is shown
+    document.getElementById('pills-tab').addEventListener('shown.bs.tab', function(event) {
+        if (event.target.getAttribute('data-bs-target') === '#assign-rider') {
+            setTimeout(function() {
+                initRiderMap();
+                if (riderMap) riderMap.invalidateSize();
+            }, 100);
+        }
+        if (event.target.getAttribute('data-bs-target') === '#track-orders') {
+            setTimeout(function() {
+                initOrderTrackingMaps();
+            }, 100);
+        }
+    });
+
+    // Order tracking maps for the Track Orders tab
+    var orderTrackingMaps = {};
+    var orderRiderMarkers = {};
+
+    function initOrderTrackingMaps() {
+        var mapElements = document.querySelectorAll('.order-tracking-map');
+
+        mapElements.forEach(function(mapEl) {
+            var mapId = mapEl.id;
+            if (orderTrackingMaps[mapId]) {
+                orderTrackingMaps[mapId].invalidateSize();
+                return; // Already initialized
+            }
+
+            var orderId = mapEl.dataset.orderId;
+            var riderId = mapEl.dataset.riderId;
+            var dropLat = parseFloat(mapEl.dataset.dropLat);
+            var dropLng = parseFloat(mapEl.dataset.dropLng);
+            var status = mapEl.dataset.status;
+
+            if (!dropLat || !dropLng || isNaN(dropLat) || isNaN(dropLng)) {
+                mapEl.innerHTML = '<div class="text-center text-muted p-3"><i class="bi bi-geo-alt"></i> Location not available</div>';
+                return;
+            }
+
+            var map = L.map(mapId).setView([dropLat, dropLng], 14);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+
+            // Hospital marker (pickup)
+            L.marker([facilityLat, facilityLng], {
+                icon: L.divIcon({
+                    html: '<div style="background:#dc3545;border-radius:50%;padding:6px;box-shadow:0 2px 4px rgba(0,0,0,0.3);"><i class="bi bi-hospital-fill text-white" style="font-size:14px;"></i></div>',
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 14]
+                })
+            }).addTo(map).bindPopup('<b>Pickup (Your Facility)</b>');
+
+            // Drop-off marker
+            L.marker([dropLat, dropLng], {
+                icon: L.divIcon({
+                    html: '<div style="background:#28a745;border-radius:50%;padding:6px;box-shadow:0 2px 4px rgba(0,0,0,0.3);"><i class="bi bi-geo-alt-fill text-white" style="font-size:14px;"></i></div>',
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 28]
+                })
+            }).addTo(map).bindPopup('<b>Drop-off Location</b>');
+
+            // Route line
+            L.polyline([[facilityLat, facilityLng], [dropLat, dropLng]], {
+                color: '#007bff',
+                weight: 3,
+                dashArray: '5, 10'
+            }).addTo(map);
+
+            // Fit bounds
+            map.fitBounds([[facilityLat, facilityLng], [dropLat, dropLng]], { padding: [30, 30] });
+
+            orderTrackingMaps[mapId] = map;
+
+            // Subscribe to rider location updates for this order if rider is assigned
+            if (riderId && status === 'IN_TRANSIT') {
+                subscribeToRiderLocation(orderId, riderId, map, dropLat, dropLng);
+            }
+        });
+    }
+
+    // Subscribe to rider location for order tracking
+    function subscribeToRiderLocation(orderId, riderId, map, dropLat, dropLng) {
+        if (!stompClient || !stompClient.connected) return;
+
+        // Subscribe to rider location updates
+        stompClient.subscribe('/topic/order/' + orderId + '/tracking', function(message) {
+            var data = JSON.parse(message.body);
+            updateOrderRiderMarker(orderId, riderId, data, map, dropLat, dropLng);
+        });
+
+        // Also listen to global rider updates
+        stompClient.subscribe('/topic/nearby-riders', function(message) {
+            var data = JSON.parse(message.body);
+            if (data.riderId == riderId) {
+                updateOrderRiderMarker(orderId, riderId, data, map, dropLat, dropLng);
+            }
+        });
+    }
+
+    // Update rider marker on order tracking map
+    function updateOrderRiderMarker(orderId, riderId, data, map, dropLat, dropLng) {
+        var lat = parseFloat(data.latitude);
+        var lng = parseFloat(data.longitude);
+
+        if (isNaN(lat) || isNaN(lng)) return;
+
+        var markerId = 'order-' + orderId;
+
+        if (orderRiderMarkers[markerId]) {
+            orderRiderMarkers[markerId].setLatLng([lat, lng]);
+        } else {
+            var marker = L.marker([lat, lng], {
+                icon: L.divIcon({
+                    html: '<div style="background:#007bff;border-radius:50%;padding:6px;box-shadow:0 2px 4px rgba(0,0,0,0.3);"><i class="bi bi-bicycle text-white" style="font-size:14px;"></i></div>',
+                    iconSize: [28, 28],
+                    iconAnchor: [14, 14]
+                })
+            }).addTo(map).bindPopup('<b>Rider</b><br>' + (data.riderName || 'Rider'));
+
+            orderRiderMarkers[markerId] = marker;
+        }
+
+        // Fit bounds to show all markers
+        map.fitBounds([
+            [facilityLat, facilityLng],
+            [dropLat, dropLng],
+            [lat, lng]
+        ], { padding: [30, 30] });
+    }
+
+    // Subscribe to order status updates for the facility
+    function subscribeToOrderStatusUpdates() {
+        if (!stompClient || !stompClient.connected) return;
+
+        // Get all order IDs from the page
+        var orderMaps = document.querySelectorAll('.order-tracking-map');
+        orderMaps.forEach(function(mapEl) {
+            var orderId = mapEl.dataset.orderId;
+            if (orderId) {
+                stompClient.subscribe('/topic/order/' + orderId + '/status', function(message) {
+                    var status = JSON.parse(message.body);
+                    console.log('Order status update:', status);
+
+                    // Reload page if order status changed significantly
+                    if (status.status === 'DELIVERED' || status.status === 'READY_FOR_PICKUP') {
+                        location.reload();
+                    }
+                });
+            }
+        });
+    }
+
+    // Initialize order tracking subscriptions after WebSocket connects
+    var originalConnectCallback = stompClient ? stompClient.onConnect : null;
+    if (stompClient) {
+        var checkConnection = setInterval(function() {
+            if (stompClient && stompClient.connected) {
+                subscribeToOrderStatusUpdates();
+                clearInterval(checkConnection);
+            }
+        }, 1000);
+    }
+</script>
+</body>
+</html>

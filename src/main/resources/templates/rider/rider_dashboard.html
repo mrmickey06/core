@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rider Dashboard | PulseGrid</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { background-color: #f4f6f9; overflow-x: hidden; }
+        .sidebar { height: 100vh; background: #343a40; color: white; padding-top: 20px; }
+        .sidebar .nav-link { color: #adb5bd; margin-bottom: 10px; border-radius: 8px; }
+        .sidebar .nav-link.active { background-color: #ff9800; color: white; font-weight: bold; }
+        .stat-card { border: none; border-radius: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); transition: 0.3s; }
+        .stat-card:hover { transform: translateY(-5px); }
+        .content-area { padding: 30px; height: 100vh; overflow-y: auto; }
+        .task-card { border-left: 5px solid #ff9800; background: linear-gradient(135deg, #fff 0%, #fef6e4 100%); }
+        .task-card.urgent { border-left-color: #dc3545; background: linear-gradient(135deg, #fff 0%, #fee2e2 100%); }
+        .pickup-badge { background-color: #dc3545; }
+        .dropoff-badge { background-color: #28a745; }
+        .status-pill { padding: 8px 16px; border-radius: 20px; font-weight: bold; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+        .pulse-btn { animation: pulse 2s infinite; }
+        .online-indicator { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+        .online-indicator.online { background-color: #28a745; animation: pulse 2s infinite; }
+        .online-indicator.offline { background-color: #dc3545; }
+        .order-request-modal { background: rgba(0,0,0,0.8); }
+        .order-request-card { border: 3px solid #ff9800; animation: pulse 1s infinite; }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .spin { display: inline-block; animation: spin 1s linear infinite; }
+    </style>
+</head>
+<body>
+
+<!-- Order Request Modal -->
+<div class="modal fade" id="orderRequestModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content order-request-card">
+            <div class="modal-header bg-warning">
+                <h5 class="modal-title fw-bold"><i class="bi bi-bell-fill"></i> New Order Request!</h5>
+                <span id="requestTimer" class="badge bg-danger fs-5">30s</span>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6">
+                        <h4 id="requestItemName" class="fw-bold text-primary">Medicine Name</h4>
+                        <p><i class="bi bi-box"></i> Quantity: <span id="requestQuantity">1</span></p>
+                        <h3 class="text-success fw-bold">Earn: ₹<span id="requestDeliveryFee">50</span></h3>
+                        <hr>
+                        <div class="bg-light p-3 rounded mb-3">
+                            <h6 class="fw-bold text-danger"><i class="bi bi-hospital"></i> PICKUP FROM</h6>
+                            <p id="requestFacilityName" class="mb-0 fw-bold">Hospital Name</p>
+                        </div>
+                        <div class="bg-light p-3 rounded">
+                            <h6 class="fw-bold text-success"><i class="bi bi-geo-alt"></i> DROP-OFF TO</h6>
+                            <p id="requestReceiverName" class="mb-0 fw-bold">Receiver Name</p>
+                            <small id="requestReceiverPhone" class="text-muted"></small>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div id="requestMap" style="height: 300px; border-radius: 10px;"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-lg" onclick="rejectOrderRequest()">
+                    <i class="bi bi-x-circle"></i> Reject
+                </button>
+                <button type="button" class="btn btn-success btn-lg fw-bold flex-grow-1" onclick="acceptOrderRequest()">
+                    <i class="bi bi-check-circle"></i> Accept Order
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row w-100 m-0">
+    <div class="col-md-3 col-lg-2 sidebar d-flex flex-column px-3">
+        <h4 class="text-center text-warning fw-bold mb-4"><i class="bi bi-bicycle"></i> PulseRider</h4>
+        <p class="text-center text-light small">Welcome, <span th:text="${rider.name}">Rider</span></p>
+        <hr class="border-secondary">
+
+        <ul class="nav nav-pills flex-column mb-auto" id="pills-tab" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active w-100 text-start" id="home-tab" data-bs-toggle="pill" data-bs-target="#home" type="button"><i class="bi bi-house-door me-2"></i> Overview</button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link w-100 text-start" id="jobs-tab" data-bs-toggle="pill" data-bs-target="#jobs" type="button"><i class="bi bi-radar me-2"></i> Order Requests <span id="pendingOrdersBadge" class="badge bg-danger ms-2" style="display:none;">0</span></button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link w-100 text-start" id="active-tab" data-bs-toggle="pill" data-bs-target="#active" type="button"><i class="bi bi-box-seam me-2"></i> My Deliveries</button>
+            </li>
+        </ul>
+
+        <hr class="border-secondary">
+        <form th:action="@{/logout}" method="post">
+            <button class="btn btn-outline-light w-100 mt-2" type="submit"><i class="bi bi-box-arrow-right me-2"></i> Logout</button>
+        </form>
+    </div>
+
+    <div class="col-md-9 col-lg-10 content-area">
+
+        <div th:if="${param.success}" class="alert alert-success alert-dismissible fade show">
+            Action completed successfully!
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+        <div th:if="${param.error}" class="alert alert-danger alert-dismissible fade show">
+            Error processing your request. Please check the code or try again.
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+
+        <div class="tab-content" id="pills-tabContent">
+
+            <!-- OVERVIEW TAB -->
+            <div class="tab-pane fade show active" id="home" role="tabpanel">
+                <h3 class="fw-bold mb-4">Today's Earnings</h3>
+                <div class="row g-4">
+                    <div class="col-md-4">
+                        <div class="card stat-card bg-white h-100 p-4 border-start border-warning border-5">
+                            <h5 class="text-muted"><i class="bi bi-currency-rupee"></i> Total Earned</h5>
+                            <h2 class="fw-bold text-dark mt-2" th:text="'₹' + ${todayEarnings}">₹0.0</h2>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card stat-card bg-white h-100 p-4 border-start border-success border-5">
+                            <h5 class="text-muted"><i class="bi bi-check-circle-fill"></i> Deliveries Completed</h5>
+                            <h2 class="fw-bold text-dark mt-2" th:text="${todayOrders}">0</h2>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="card stat-card bg-white h-100 p-4 border-start border-primary border-5">
+                            <h5 class="text-muted"><i class="bi bi-broadcast"></i> Status</h5>
+                            <div class="d-flex align-items-center mt-2">
+                                <span id="onlineIndicator" class="online-indicator offline"></span>
+                                <h4 id="onlineStatusText" class="fw-bold mb-0">Offline</h4>
+                            </div>
+                            <button id="toggleOnlineBtn" class="btn btn-success mt-2 w-100" onclick="toggleOnlineStatus()">
+                                <i class="bi bi-power"></i> Go Online
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Location Status Card -->
+                <div class="card mt-4 border-0 shadow-sm">
+                    <div class="card-body">
+                        <h5 class="fw-bold"><i class="bi bi-geo-alt-fill"></i> Location Broadcasting</h5>
+                        <p class="text-muted mb-3">Your location updates every 5 seconds when you're online.</p>
+                        <div id="broadcastStatus" class="alert alert-secondary py-2">
+                            <i class="bi bi-geo-alt"></i> <span id="locationStatusText">Location tracking inactive. Go online to start.</span>
+                        </div>
+                        <div id="locationCoords" class="small text-muted" style="display:none;">
+                            Current: <span id="currentLat">--</span>, <span id="currentLng">--</span>
+                            <br>Last updated: <span id="lastUpdate">--</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- AVAILABLE JOBS TAB -->
+            <div class="tab-pane fade" id="jobs" role="tabpanel">
+                <h3 class="fw-bold mb-4 text-primary"><i class="bi bi-radar"></i> Order Requests</h3>
+
+                <div class="alert alert-info">
+                    <h5 class="fw-bold"><i class="bi bi-bell"></i> How it works:</h5>
+                    <ol class="mb-0">
+                        <li><strong>Go Online</strong> first using the toggle on the Overview tab</li>
+                        <li>Hospitals will see you on their radar and send you order requests</li>
+                        <li>You'll receive a <strong>popup notification</strong> when a hospital selects you</li>
+                        <li>Accept or reject the order from the popup</li>
+                    </ol>
+                </div>
+
+                <div id="pendingOrdersList" class="row g-3">
+                    <!-- Orders sent via WebSocket will appear here dynamically -->
+                </div>
+
+                <div id="noOrdersMessage" class="text-center py-5">
+                    <i class="bi bi-broadcast display-1 text-muted"></i>
+                    <h4 class="text-muted mt-3">Waiting for order requests...</h4>
+                    <p class="text-muted">Stay online! Hospitals will send you orders when they need a rider nearby.</p>
+                </div>
+            </div>
+
+            <!-- MY DELIVERIES TAB -->
+            <div class="tab-pane fade" id="active" role="tabpanel">
+                <h3 class="fw-bold mb-4"><i class="bi bi-box-seam"></i> My Active & Past Deliveries</h3>
+
+                <!-- Active Deliveries (RIDER_ASSIGNED or IN_TRANSIT) -->
+                <div class="row g-4 mb-4">
+                    <th:block th:each="delivery : ${myDeliveries}">
+                        <div class="col-12" th:if="${delivery.status == 'RIDER_ASSIGNED' || delivery.status == 'IN_TRANSIT'}">
+                            <div class="card border-0 shadow-lg rounded-4 task-card" th:classappend="${delivery.isUrgent} ? 'urgent' : ''">
+                                <div class="card-header bg-warning text-dark d-flex justify-content-between align-items-center">
+                                    <h5 class="mb-0 fw-bold"><i class="bi bi-truck"></i> Active Delivery #<span th:text="${delivery.id}">123</span></h5>
+                                    <span class="status-pill bg-primary text-white" th:if="${delivery.status == 'RIDER_ASSIGNED'}">Pickup Required</span>
+                                    <span class="status-pill bg-success text-white" th:if="${delivery.status == 'IN_TRANSIT'}">In Transit</span>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row">
+                                        <!-- Left: Task Details -->
+                                        <div class="col-md-5">
+                                            <h5 class="fw-bold text-primary" th:text="${delivery.requestedItem}">Paracetamol</h5>
+                                            <p class="mb-2"><i class="bi bi-box"></i> Qty: <span th:text="${delivery.quantity}">1</span></p>
+                                            <p class="text-success fw-bold h4">Earnings: ₹<span th:text="${delivery.deliveryFee}">50</span></p>
+
+                                            <hr>
+
+                                            <!-- Pickup Info -->
+                                            <div class="bg-light p-3 rounded mb-3">
+                                                <h6 class="fw-bold text-danger"><span class="badge pickup-badge me-2">1</span> PICKUP FROM</h6>
+                                                <p class="mb-1 fw-bold" th:text="${delivery.facility.facilityName}">City Hospital</p>
+                                                <p class="mb-0 small text-muted">
+                                                    <i class="bi bi-telephone"></i> <span th:text="${delivery.facility.mobileNumber}">9876543210</span>
+                                                </p>
+                                                <a th:href="|tel:${delivery.facility.mobileNumber}|" class="btn btn-sm btn-outline-danger mt-2">
+                                                    <i class="bi bi-telephone-fill"></i> Call Facility
+                                                </a>
+                                            </div>
+
+                                            <!-- Drop-off Info -->
+                                            <div class="bg-light p-3 rounded mb-3">
+                                                <h6 class="fw-bold text-success"><span class="badge dropoff-badge me-2">2</span> DROP-OFF TO</h6>
+                                                <p class="mb-1 fw-bold" th:text="${delivery.receiverName != null ? delivery.receiverName : delivery.patient.name}">Patient Name</p>
+                                                <p class="mb-0 small text-muted">
+                                                    <i class="bi bi-telephone"></i>
+                                                    <span th:text="${delivery.receiverPhone != null ? delivery.receiverPhone : delivery.patient.mobileNumber}">9876543210</span>
+                                                </p>
+                                                <a th:href="|tel:${delivery.receiverPhone != null ? delivery.receiverPhone : delivery.patient.mobileNumber}|" class="btn btn-sm btn-outline-success mt-2">
+                                                    <i class="bi bi-telephone-fill"></i> Call Receiver
+                                                </a>
+                                            </div>
+
+                                            <!-- Action Buttons -->
+                                            <div th:if="${delivery.status == 'RIDER_ASSIGNED'}">
+                                                <button class="btn btn-warning btn-lg w-100 fw-bold pulse-btn" th:attr="onclick=|markAsPickedUp(${delivery.id})|">
+                                                    <i class="bi bi-box-seam"></i> Mark as Picked Up
+                                                </button>
+                                                <p class="text-muted small mt-2 text-center">Click when you've collected the package</p>
+                                                <button class="btn btn-outline-danger w-100 mt-2" th:attr="onclick=|cancelOrder(${delivery.id})|">
+                                                    <i class="bi bi-x-circle"></i> Cancel Order
+                                                </button>
+                                            </div>
+
+                                            <div th:if="${delivery.status == 'IN_TRANSIT'}">
+                                                <div class="alert alert-success py-2 mb-3">
+                                                    <i class="bi bi-broadcast"></i> Live tracking active - Patient can see your location
+                                                </div>
+                                                <form th:action="@{/rider/delivery/verify/{id}(id=${delivery.id})}" method="post" class="d-flex">
+                                                    <input type="text" name="otpCode" class="form-control form-control-lg me-2" placeholder="4-digit OTP" required maxlength="4" style="width: 120px; letter-spacing: 5px; font-weight: bold;">
+                                                    <button type="submit" class="btn btn-success btn-lg fw-bold flex-grow-1">
+                                                        <i class="bi bi-check-circle"></i> Complete Delivery
+                                                    </button>
+                                                </form>
+                                                <button class="btn btn-outline-danger w-100 mt-3" th:attr="onclick=|cancelOrder(${delivery.id})|">
+                                                    <i class="bi bi-x-circle"></i> Cancel Delivery
+                                                </button>
+                                                <p class="text-muted small mt-2 text-center">Use cancel only if you cannot complete the delivery</p>
+                                            </div>
+                                        </div>
+
+                                        <!-- Right: Navigation Map -->
+                                        <div class="col-md-7">
+                                            <div class="card border-0 shadow-sm h-100">
+                                                <div class="card-header bg-dark text-white">
+                                                    <h6 class="mb-0"><i class="bi bi-map"></i> Navigation Map</h6>
+                                                </div>
+                                                <div class="card-body p-0">
+                                                    <div th:id="|deliveryMap-${delivery.id}|"
+                                                         th:data-pickup-lat="${delivery.facility.latitude}"
+                                                         th:data-pickup-lng="${delivery.facility.longitude}"
+                                                         th:data-pickup-name="${delivery.facility.facilityName}"
+                                                         th:data-dropoff-lat="${delivery.dropOffLatitude}"
+                                                         th:data-dropoff-lng="${delivery.dropOffLongitude}"
+                                                         th:data-dropoff-name="${delivery.receiverName != null ? delivery.receiverName : delivery.patient.name}"
+                                                         th:data-status="${delivery.status}"
+                                                         style="height: 400px; width: 100%;"
+                                                         class="delivery-map"></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </th:block>
+                </div>
+
+                <!-- Past Deliveries Table -->
+                <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+                    <div class="card-header bg-secondary text-white">
+                        <h5 class="mb-0"><i class="bi bi-clock-history"></i> Delivery History</h5>
+                    </div>
+                    <table class="table table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Item</th>
+                                <th>Pickup From</th>
+                                <th>Deliver To</th>
+                                <th>Earnings</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr th:each="delivery : ${myDeliveries}" th:if="${delivery.status == 'DELIVERED'}">
+                                <td class="fw-bold" th:text="${delivery.requestedItem}">Item</td>
+                                <td th:text="${delivery.facility.facilityName}">Hospital</td>
+                                <td th:text="${delivery.patient.name}">Patient Name</td>
+                                <td class="text-success fw-bold" th:text="'₹' + ${delivery.deliveryFee}">₹50</td>
+                                <td><span class="badge bg-success py-2 px-3"><i class="bi bi-check-circle"></i> Completed</span></td>
+                            </tr>
+                            <tr th:if="${myDeliveries.isEmpty()}">
+                                <td colspan="5" class="text-center py-4 text-muted">You have no delivery history yet.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.5.1/sockjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+<script th:inline="javascript">
+    var stompClient = null;
+    var watchId = null;
+    var locationInterval = null;
+    var deliveryMaps = {};
+    var requestMap = null;
+    var currentOrderRequest = null;
+    var requestTimer = null;
+    var isOnline = /*[[${isRiderOnline}]]*/ false;
+
+    var riderId = /*[[${rider.id}]]*/ 0;
+    var riderName = /*[[${rider.name}]]*/ 'Rider';
+    var riderMobile = /*[[${rider.mobileNumber}]]*/ 'N/A';
+    var riderAadhar = /*[[${rider.aadharNo}]]*/ 'N/A';
+
+    // Initialize WebSocket connection and online status on page load
+    document.addEventListener('DOMContentLoaded', function() {
+        connectWebSocket();
+
+        // Initialize UI based on current online status
+        if (isOnline) {
+            updateOnlineUI(true);
+            startLocationTracking();
+        }
+    });
+
+    // Connect to WebSocket
+    function connectWebSocket() {
+        var socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+
+        stompClient.connect({}, function(frame) {
+            console.log('Rider WebSocket connected');
+
+            // Subscribe to rider-specific order requests
+            stompClient.subscribe('/topic/rider/' + riderId + '/orders', function(message) {
+                var orderData = JSON.parse(message.body);
+                handleOrderRequest(orderData);
+            });
+        }, function(error) {
+            console.log('WebSocket error, reconnecting in 5s...', error);
+            setTimeout(connectWebSocket, 5000);
+        });
+    }
+
+    // Handle incoming order request
+    function handleOrderRequest(orderData) {
+        if (orderData.status === 'ORDER_TAKEN') {
+            // Order was taken by another rider
+            if (currentOrderRequest && currentOrderRequest.orderId === orderData.orderId) {
+                hideOrderRequestModal();
+                alert('This order was accepted by another rider.');
+            }
+            return;
+        }
+
+        // Don't show order requests if rider is offline
+        if (!isOnline) {
+            console.log('Ignoring order request - rider is offline');
+            return;
+        }
+
+        // Show order request modal
+        currentOrderRequest = orderData;
+        showOrderRequestModal(orderData);
+    }
+
+    // Show order request modal
+    function showOrderRequestModal(order) {
+        document.getElementById('requestItemName').textContent = order.itemName || 'Item';
+        document.getElementById('requestQuantity').textContent = order.quantity || 1;
+        document.getElementById('requestDeliveryFee').textContent = order.deliveryFee || 50;
+        document.getElementById('requestFacilityName').textContent = order.facilityName || 'Facility';
+        document.getElementById('requestReceiverName').textContent = order.receiverName || 'Customer';
+        document.getElementById('requestReceiverPhone').textContent = order.receiverPhone || '';
+
+        // Initialize request map
+        setTimeout(function() {
+            initRequestMap(order);
+        }, 300);
+
+        // Start countdown timer (30 seconds)
+        var timeLeft = 30;
+        document.getElementById('requestTimer').textContent = timeLeft + 's';
+
+        requestTimer = setInterval(function() {
+            timeLeft--;
+            document.getElementById('requestTimer').textContent = timeLeft + 's';
+            if (timeLeft <= 0) {
+                clearInterval(requestTimer);
+                rejectOrderRequest();
+            }
+        }, 1000);
+
+        // Play notification sound (optional)
+        try {
+            var audio = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdH+AhIWCgn57d3R1d3x/goWGhISAfHh2dnh7f4KFhoaCgH18eXl6fH+Cg4WEg4F+fHp6e3x/goOEhIOBfnx6ent8f4KDhISDgX58enp7fH+Cg4SEg4F+fHp6e3x/goOEhIOBfnx6ent8f4KDhISDgX58');
+            audio.play();
+        } catch(e) {}
+
+        var modal = new bootstrap.Modal(document.getElementById('orderRequestModal'));
+        modal.show();
+    }
+
+    // Initialize map for order request
+    function initRequestMap(order) {
+        var mapContainer = document.getElementById('requestMap');
+        if (requestMap) {
+            requestMap.remove();
+        }
+
+        var pickupLat = order.pickupLat || 30.7333;
+        var pickupLng = order.pickupLng || 76.7794;
+        var dropLat = order.dropLat || 30.7333;
+        var dropLng = order.dropLng || 76.7794;
+
+        var centerLat = (pickupLat + dropLat) / 2;
+        var centerLng = (pickupLng + dropLng) / 2;
+
+        requestMap = L.map('requestMap').setView([centerLat, centerLng], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(requestMap);
+
+        // Pickup marker
+        L.marker([pickupLat, pickupLng], {
+            icon: L.divIcon({
+                html: '<div style="background:#dc3545;border-radius:50%;padding:8px;"><i class="bi bi-hospital-fill text-white"></i></div>',
+                iconSize: [30, 30]
+            })
+        }).addTo(requestMap).bindPopup('Pickup: ' + order.facilityName);
+
+        // Drop marker
+        L.marker([dropLat, dropLng], {
+            icon: L.divIcon({
+                html: '<div style="background:#28a745;border-radius:50%;padding:8px;"><i class="bi bi-geo-alt-fill text-white"></i></div>',
+                iconSize: [30, 30]
+            })
+        }).addTo(requestMap).bindPopup('Drop-off: ' + order.receiverName);
+
+        // Route line
+        L.polyline([ [pickupLat, pickupLng], [dropLat, dropLng] ], {color: '#007bff', weight: 3, dashArray: '5, 10'}).addTo(requestMap);
+
+        requestMap.fitBounds([ [pickupLat, pickupLng], [dropLat, dropLng] ], {padding: [30, 30]});
+    }
+
+    // Accept order request
+    function acceptOrderRequest() {
+        if (!currentOrderRequest) return;
+
+        clearInterval(requestTimer);
+
+        fetch('/rider/order/accept/' + currentOrderRequest.orderId, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                alert('Order accepted! Navigate to pickup location.');
+                hideOrderRequestModal();
+                location.reload();
+            } else {
+                alert(data.message || 'Failed to accept order');
+                hideOrderRequestModal();
+            }
+        })
+        .catch(error => {
+            console.error('Error accepting order:', error);
+            alert('Error accepting order. Please try again.');
+        });
+    }
+
+    // Reject order request
+    function rejectOrderRequest() {
+        if (!currentOrderRequest) return;
+
+        clearInterval(requestTimer);
+
+        fetch('/rider/order/reject/' + currentOrderRequest.orderId, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+
+        hideOrderRequestModal();
+    }
+
+    // Hide order request modal
+    function hideOrderRequestModal() {
+        currentOrderRequest = null;
+        var modal = bootstrap.Modal.getInstance(document.getElementById('orderRequestModal'));
+        if (modal) modal.hide();
+    }
+
+    // Toggle online/offline status
+    function toggleOnlineStatus() {
+        if (isOnline) {
+            goOffline();
+        } else {
+            goOnline();
+        }
+    }
+
+    // Go online - start location tracking
+    function goOnline() {
+        console.log('🚀 goOnline() called');
+
+        // First check authentication status
+        checkAuthenticationStatus();
+
+        // Check if geolocation is supported
+        if (!navigator.geolocation) {
+            alert('❌ Geolocation is not supported by your browser. Please use a modern browser.');
+            return;
+        }
+
+        // Show loading state
+        var btn = document.getElementById('toggleOnlineBtn');
+        btn.disabled = true;
+        btn.innerHTML = '<i class="bi bi-arrow-repeat spin"></i> Getting location...';
+
+        console.log('📍 Requesting location permission...');
+
+        // First get current location, then go online
+        navigator.geolocation.getCurrentPosition(
+            function(position) {
+                var lat = position.coords.latitude;
+                var lng = position.coords.longitude;
+                console.log('✅ Location obtained:', lat, lng);
+
+                // Call go-online with location data
+                console.log('📡 Sending go-online request...');
+                fetch('/rider/go-online', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: JSON.stringify({
+                        latitude: lat,
+                        longitude: lng
+                    })
+                })
+                .then(response => {
+                    console.log('📡 Response status:', response.status);
+                    if (!response.ok) {
+                        throw new Error('HTTP ' + response.status + ': ' + response.statusText);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    btn.disabled = false;
+                    console.log('📡 Go-online response:', data);
+
+                    if (data.success) {
+                        isOnline = true;
+                        updateOnlineUI(true);
+                        startLocationTracking();
+
+                        // Immediately broadcast location to hospital radar
+                        broadcastLocationNow(lat, lng);
+
+                        console.log('✅ Rider online at:', lat, lng);
+                        showSuccessMessage('You are now online and visible to hospitals!');
+                    } else {
+                        handleGoOnlineError(data);
+                    }
+                })
+                .catch(error => {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-power"></i> Go Online';
+                    console.error('❌ Error going online:', error);
+
+                    let errorMessage = 'Failed to go online. ';
+                    if (error.message.includes('401')) {
+                        errorMessage += 'Please login again.';
+                        setTimeout(() => {
+                            window.location.href = '/login';
+                        }, 2000);
+                    } else if (error.message.includes('403')) {
+                        errorMessage += 'Access denied. Check your account status.';
+                    } else {
+                        errorMessage += 'Please try again. (' + error.message + ')';
+                    }
+
+                    alert('❌ ' + errorMessage);
+                });
+            },
+            function(error) {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-power"></i> Go Online';
+                console.error('❌ Geolocation error:', error);
+
+                var errorMessage = '📍 Unable to get your location. ';
+                switch(error.code) {
+                    case error.PERMISSION_DENIED:
+                        errorMessage += 'Please enable location permissions in your browser settings and refresh the page.';
+                        break;
+                    case error.POSITION_UNAVAILABLE:
+                        errorMessage += 'Location information is unavailable. Check your GPS/location services.';
+                        break;
+                    case error.TIMEOUT:
+                        errorMessage += 'Location request timed out. Please try again.';
+                        break;
+                    default:
+                        errorMessage += 'An unknown error occurred. (Code: ' + error.code + ')';
+                }
+                alert('❌ ' + errorMessage);
+            },
+            {
+                enableHighAccuracy: true,
+                timeout: 15000,
+                maximumAge: 0
+            }
+        );
+    }
+
+    // Handle go-online errors with specific error codes
+    function handleGoOnlineError(data) {
+        let errorMessage = data.message || 'Unknown error occurred';
+        let shouldRedirect = false;
+
+        switch(data.errorCode) {
+            case 'AUTH_REQUIRED':
+            case 'USER_NOT_FOUND':
+                errorMessage = '🔐 Authentication required. Redirecting to login...';
+                shouldRedirect = true;
+                break;
+            case 'ACCOUNT_BANNED':
+                errorMessage = '🚫 Your account has been suspended. Please contact support.';
+                break;
+            case 'ROLE_NOT_RIDER':
+                errorMessage = '👤 Access denied. You must be registered as a rider. Current role: ' +
+                              (data.currentRole || 'Unknown');
+                break;
+            case 'INVALID_COORDINATES':
+                errorMessage = '📍 Invalid location data. Please try again.';
+                break;
+            case 'DATABASE_ERROR':
+                errorMessage = '💾 Database connection issue. Please try again in a moment.';
+                break;
+            default:
+                errorMessage = '❌ ' + errorMessage;
+        }
+
+        alert(errorMessage);
+
+        if (shouldRedirect) {
+            setTimeout(() => {
+                window.location.href = '/login';
+            }, 2000);
+        }
+
+        var btn = document.getElementById('toggleOnlineBtn');
+        btn.innerHTML = '<i class="bi bi-power"></i> Go Online';
+    }
+
+    // Check authentication status for debugging
+    function checkAuthenticationStatus() {
+        fetch('/rider/debug/auth-status')
+            .then(response => response.json())
+            .then(data => {
+                console.log('🔐 Authentication status:', data);
+                if (!data.authenticated) {
+                    console.warn('⚠️ User not properly authenticated:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('❌ Error checking auth status:', error);
+            });
+    }
+
+    // Show success message
+    function showSuccessMessage(message) {
+        // Create a temporary success alert
+        const alertDiv = document.createElement('div');
+        alertDiv.className = 'alert alert-success alert-dismissible fade show position-fixed';
+        alertDiv.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px;';
+        alertDiv.innerHTML = `
+            <i class="bi bi-check-circle-fill me-2"></i>${message}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        `;
+        document.body.appendChild(alertDiv);
+
+        // Auto-hide after 5 seconds
+        setTimeout(() => {
+            if (alertDiv.parentNode) {
+                alertDiv.remove();
+            }
+        }, 5000);
+    }
+
+    // Immediately broadcast location (for first-time online)
+    function broadcastLocationNow(lat, lng) {
+        var locationData = {
+            riderId: String(riderId),
+            riderName: riderName,
+            riderMobile: riderMobile,
+            riderAadhar: riderAadhar,
+            latitude: lat,
+            longitude: lng
+        };
+
+        // Send via WebSocket
+        if (stompClient && stompClient.connected) {
+            stompClient.send("/app/rider-location-update", {}, JSON.stringify(locationData));
+        }
+
+        // Update UI
+        document.getElementById('currentLat').textContent = lat.toFixed(6);
+        document.getElementById('currentLng').textContent = lng.toFixed(6);
+        document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+    }
+
+    // Go offline - stop location tracking
+    function goOffline() {
+        fetch('/rider/go-offline', { method: 'POST' })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                isOnline = false;
+                updateOnlineUI(false);
+                stopLocationTracking();
+            }
+        });
+    }
+
+    // Update UI for online/offline status
+    function updateOnlineUI(online) {
+        var indicator = document.getElementById('onlineIndicator');
+        var statusText = document.getElementById('onlineStatusText');
+        var btn = document.getElementById('toggleOnlineBtn');
+        var broadcastStatus = document.getElementById('broadcastStatus');
+        var locationStatus = document.getElementById('locationStatusText');
+        var locationCoords = document.getElementById('locationCoords');
+
+        if (online) {
+            indicator.className = 'online-indicator online';
+            statusText.textContent = 'Online';
+            statusText.className = 'fw-bold mb-0 text-success';
+            btn.className = 'btn btn-danger mt-2 w-100';
+            btn.innerHTML = '<i class="bi bi-power"></i> Go Offline';
+            broadcastStatus.className = 'alert alert-success py-2';
+            locationStatus.textContent = 'Broadcasting your location to hospitals...';
+            locationCoords.style.display = 'block';
+        } else {
+            indicator.className = 'online-indicator offline';
+            statusText.textContent = 'Offline';
+            statusText.className = 'fw-bold mb-0 text-danger';
+            btn.className = 'btn btn-success mt-2 w-100';
+            btn.innerHTML = '<i class="bi bi-power"></i> Go Online';
+            broadcastStatus.className = 'alert alert-secondary py-2';
+            locationStatus.textContent = 'Location tracking inactive. Go online to start.';
+            locationCoords.style.display = 'none';
+        }
+    }
+
+    // Start location tracking (every 5 seconds)
+    function startLocationTracking() {
+        if (!navigator.geolocation) {
+            alert('Geolocation is not supported by your browser');
+            return;
+        }
+
+        // Initial location fetch
+        broadcastLocation();
+
+        // Continue broadcasting every 5 seconds
+        locationInterval = setInterval(broadcastLocation, 5000);
+    }
+
+    // Broadcast current location
+    function broadcastLocation() {
+        navigator.geolocation.getCurrentPosition(function(position) {
+            var locationData = {
+                riderId: String(riderId),
+                riderName: riderName,
+                riderMobile: riderMobile,
+                riderAadhar: riderAadhar,
+                latitude: position.coords.latitude,
+                longitude: position.coords.longitude
+            };
+
+            // Send via WebSocket
+            if (stompClient && stompClient.connected) {
+                stompClient.send("/app/rider-location-update", {}, JSON.stringify(locationData));
+            }
+
+            // Update UI
+            document.getElementById('currentLat').textContent = position.coords.latitude.toFixed(6);
+            document.getElementById('currentLng').textContent = position.coords.longitude.toFixed(6);
+            document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+
+        }, function(error) {
+            console.error('GPS Error:', error);
+        }, {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0
+        });
+    }
+
+    // Stop location tracking
+    function stopLocationTracking() {
+        if (locationInterval) {
+            clearInterval(locationInterval);
+            locationInterval = null;
+        }
+        if (watchId) {
+            navigator.geolocation.clearWatch(watchId);
+            watchId = null;
+        }
+    }
+
+    // Mark as offline when leaving page
+    window.addEventListener('beforeunload', function() {
+        if (isOnline) {
+            navigator.sendBeacon('/rider/go-offline', '');
+        }
+    });
+
+    // Mark order as picked up
+    function markAsPickedUp(orderId) {
+        if (confirm('Confirm that you have picked up the package from the facility?')) {
+            fetch('/rider/order/pickup/' + orderId, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    alert('Package picked up! Live tracking is now active.');
+                    location.reload();
+                } else {
+                    alert('Failed to mark as picked up. Please try again.');
+                }
+            });
+        }
+    }
+
+    // Cancel order by rider
+    function cancelOrder(orderId) {
+        if (confirm('Are you sure you want to cancel this order? The hospital will need to assign a new rider.')) {
+            var reason = prompt('Please provide a reason for cancellation (optional):');
+
+            fetch('/rider/order/cancel/' + orderId + '?reason=' + encodeURIComponent(reason || ''), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    alert('Order cancelled successfully. The hospital will assign a new rider.');
+                    location.reload();
+                } else {
+                    alert(data.message || 'Failed to cancel order. Please try again.');
+                }
+            })
+            .catch(error => {
+                console.error('Error cancelling order:', error);
+                alert('Error cancelling order. Please try again.');
+            });
+        }
+    }
+
+    // Initialize delivery maps
+    function initDeliveryMaps() {
+        var mapElements = document.querySelectorAll('.delivery-map');
+
+        mapElements.forEach(function(mapEl) {
+            var mapId = mapEl.id;
+            if (deliveryMaps[mapId]) return; // Already initialized
+
+            var pickupLat = parseFloat(mapEl.dataset.pickupLat);
+            var pickupLng = parseFloat(mapEl.dataset.pickupLng);
+            var pickupName = mapEl.dataset.pickupName;
+            var dropoffLat = parseFloat(mapEl.dataset.dropoffLat);
+            var dropoffLng = parseFloat(mapEl.dataset.dropoffLng);
+            var dropoffName = mapEl.dataset.dropoffName;
+            var status = mapEl.dataset.status;
+
+            // Create map centered between pickup and dropoff
+            var centerLat = (pickupLat + dropoffLat) / 2;
+            var centerLng = (pickupLng + dropoffLng) / 2;
+
+            var map = L.map(mapId).setView([centerLat, centerLng], 13);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+
+            // Pickup marker (Hospital - Red)
+            var pickupIcon = L.divIcon({
+                className: 'pickup-marker',
+                html: '<div style="background: #dc3545; border-radius: 50%; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-hospital-fill text-white" style="font-size: 20px;"></i></div>',
+                iconSize: [40, 40],
+                iconAnchor: [20, 40],
+                popupAnchor: [0, -40]
+            });
+
+            L.marker([pickupLat, pickupLng], { icon: pickupIcon })
+                .addTo(map)
+                .bindPopup('<b><i class="bi bi-hospital-fill text-danger"></i> PICKUP</b><br>' + pickupName);
+
+            // Drop-off marker (Green)
+            var dropoffIcon = L.divIcon({
+                className: 'dropoff-marker',
+                html: '<div style="background: #28a745; border-radius: 50%; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-geo-alt-fill text-white" style="font-size: 20px;"></i></div>',
+                iconSize: [40, 40],
+                iconAnchor: [20, 40],
+                popupAnchor: [0, -40]
+            });
+
+            L.marker([dropoffLat, dropoffLng], { icon: dropoffIcon })
+                .addTo(map)
+                .bindPopup('<b><i class="bi bi-geo-alt-fill text-success"></i> DROP-OFF</b><br>' + dropoffName);
+
+            // Draw a line between pickup and dropoff
+            var routeLine = L.polyline([
+                [pickupLat, pickupLng],
+                [dropoffLat, dropoffLng]
+            ], {
+                color: '#007bff',
+                weight: 4,
+                opacity: 0.7,
+                dashArray: '10, 10'
+            }).addTo(map);
+
+            // Fit bounds to show both markers
+            var bounds = L.latLngBounds([
+                [pickupLat, pickupLng],
+                [dropoffLat, dropoffLng]
+            ]);
+            map.fitBounds(bounds, { padding: [50, 50] });
+
+            // Store map reference
+            deliveryMaps[mapId] = {
+                map: map,
+                riderMarker: null,
+                status: status
+            };
+
+            // Start location broadcasting if IN_TRANSIT
+            if (status === 'IN_TRANSIT') {
+                startLocationBroadcasting(mapId);
+            }
+        });
+    }
+
+    // Start GPS broadcasting
+    function startLocationBroadcasting(mapId) {
+        // Connect to WebSocket
+        var socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null;
+
+        stompClient.connect({}, function (frame) {
+            console.log('Rider connected for broadcasting');
+
+            // Start GPS tracking
+            if (navigator.geolocation) {
+                watchId = navigator.geolocation.watchPosition(function(position) {
+                    var locationData = {
+                        riderId: riderId,
+                        riderName: riderName,
+                        riderMobile: riderMobile,
+                        riderAadhar: riderAadhar,
+                        latitude: position.coords.latitude,
+                        longitude: position.coords.longitude
+                    };
+
+                    // Send to both WebSocket topics
+                    stompClient.send("/app/update-rider-location", {}, JSON.stringify(locationData));
+                    stompClient.send("/app/rider-status", {}, JSON.stringify(locationData));
+
+                    // Update rider marker on map
+                    updateRiderMarker(mapId, position.coords.latitude, position.coords.longitude);
+
+                }, function(error) {
+                    console.log("GPS Error: ", error);
+                }, {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 5000
+                });
+            }
+        });
+    }
+
+    // Update rider marker on map
+    function updateRiderMarker(mapId, lat, lng) {
+        var mapData = deliveryMaps[mapId];
+        if (!mapData) return;
+
+        var riderIcon = L.divIcon({
+            className: 'rider-marker',
+            html: '<div style="background: #007bff; border-radius: 50%; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.3); animation: pulse 2s infinite;"><i class="bi bi-bicycle text-white" style="font-size: 18px;"></i></div>',
+            iconSize: [40, 40],
+            iconAnchor: [20, 20]
+        });
+
+        if (mapData.riderMarker) {
+            mapData.riderMarker.setLatLng([lat, lng]);
+        } else {
+            mapData.riderMarker = L.marker([lat, lng], { icon: riderIcon })
+                .addTo(mapData.map)
+                .bindPopup('<b>Your Location</b>');
+        }
+    }
+
+    // Initialize maps when active tab is shown
+    document.getElementById('active-tab').addEventListener('shown.bs.tab', function() {
+        setTimeout(initDeliveryMaps, 100);
+    });
+
+    // Auto-initialize if there are active deliveries
+    // Note: Simplified to avoid Hibernate serialization issues
+    var deliveryCount = /*[[${myDeliveries?.size() ?: 0}]]*/ 0;
+    if (deliveryCount > 0) {
+        // Simplified check - assume there might be active deliveries if any exist
+        var hasActiveDelivery = deliveryCount > 0;
+        if (hasActiveDelivery) {
+            setTimeout(function() {
+                document.getElementById('active-tab').click();
+            }, 500);
+        }
+    }
+</script>
+</body>
+</html>

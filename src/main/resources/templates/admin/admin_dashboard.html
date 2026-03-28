@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Admin Panel | PulseGrid</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-dark text-light">
+
+<div class="container mt-5">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2><span class="text-danger">PulseGrid</span> Overwatch Command</h2>
+        <form th:action="@{/logout}" method="post"><button class="btn btn-outline-light">Logout</button></form>
+    </div>
+
+    <div class="card bg-secondary text-light border-0">
+        <div class="card-body">
+            <h4>Network Users & Facilities</h4>
+            <table class="table table-dark table-hover mt-3">
+                <thead>
+                    <tr><th>ID</th><th>Name / Facility</th><th>Role</th><th>Mobile</th><th>Aadhar</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                    <tr th:each="user : ${allUsers}">
+                        <td th:text="${user.id}">1</td>
+                        <td th:text="${user.role.name() == 'HOSPITAL' || user.role.name() == 'PHARMACY' ? user.facilityName : user.name}">Name</td>
+                        <td><span class="badge bg-info text-dark" th:text="${user.role}">ROLE</span></td>
+                        <td th:text="${user.mobileNumber}">123</td>
+                        <td th:text="${user.aadharNo}">1234</td>
+                        <td>
+                            <span th:if="${user.isBanned}" class="badge bg-danger">BANNED</span>
+                            <span th:unless="${user.isBanned}" class="badge bg-success">ACTIVE</span>
+                        </td>
+                        <td>
+                            <form th:action="@{/admin/user/toggle-ban/{id}(id=${user.id})}" method="post">
+                                <button type="submit" class="btn btn-sm fw-bold" th:classappend="${user.isBanned} ? 'btn-warning' : 'btn-danger'" th:text="${user.isBanned} ? 'Unban' : 'Ban'">Toggle</button>
+                            </form>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

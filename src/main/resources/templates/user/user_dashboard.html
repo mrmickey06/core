@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Patient Dashboard | PulseGrid</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { background-color: #f4f6f9; overflow-x: hidden; }
+        .sidebar { height: 100vh; background: #0d6efd; color: white; padding-top: 20px; }
+        .sidebar .nav-link { color: #e9ecef; margin-bottom: 10px; border-radius: 8px; }
+        .sidebar .nav-link.active { background-color: #ffffff; color: #0d6efd; font-weight: bold; }
+        .content-area { padding: 30px; height: 100vh; overflow-y: auto; }
+        .tracking-card { border-left: 5px solid #ffc107; }
+        .otp-box { letter-spacing: 5px; font-size: 2rem; background: #f8f9fa; border: 2px dashed #0d6efd; }
+        .cart-badge { position: absolute; top: -5px; right: -5px; }
+        .cart-item { border-left: 3px solid #0d6efd; }
+        .rider-info-card { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+    </style>
+</head>
+<body>
+
+<div class="row w-100 m-0">
+    <div class="col-md-3 col-lg-2 sidebar d-flex flex-column px-3">
+        <h4 class="text-center text-white fw-bold mb-4"><i class="bi bi-heart-pulse-fill"></i> PulseGrid</h4>
+        <p class="text-center small">Patient: <span class="fw-bold" th:text="${patient.name}">Name</span></p>
+        <hr class="border-light">
+
+        <ul class="nav nav-pills flex-column mb-auto" id="pills-tab" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active w-100 text-start" data-bs-toggle="pill" data-bs-target="#new-request" type="button">
+                    <i class="bi bi-search me-2"></i> New Request
+                </button>
+            </li>
+            <li class="nav-item position-relative">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#cart" type="button">
+                    <i class="bi bi-cart3 me-2"></i> My Cart
+                    <span class="badge bg-danger cart-badge" id="cartCount">0</span>
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#tracking" type="button">
+                    <i class="bi bi-geo-alt me-2"></i> Active Tracking
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link w-100 text-start" data-bs-toggle="pill" data-bs-target="#history" type="button">
+                    <i class="bi bi-clock-history me-2"></i> Order History
+                </button>
+            </li>
+        </ul>
+
+        <hr class="border-light">
+        <form th:action="@{/logout}" method="post" id="logoutForm">
+            <button class="btn btn-outline-light w-100 mt-2" type="submit" id="logoutBtn">
+                <i class="bi bi-box-arrow-right me-2"></i> Logout
+            </button>
+        </form>
+    </div>
+
+    <div class="col-md-9 col-lg-10 content-area">
+
+        <div th:if="${param.success != null and (param.success[0] == 'order_placed' or param.success[0] == 'true')}" class="alert alert-success alert-dismissible fade show">Order placed successfully! Check your Active Tracking tab.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${param.success != null and param.success[0] == 'order_cancelled'}" class="alert alert-warning alert-dismissible fade show"><i class="bi bi-x-circle"></i> Order cancelled successfully. You can view it in your Order History.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${param.error} == 'order_failed'" class="alert alert-danger alert-dismissible fade show">Failed to place order. Please check your cart items and try again.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${param.error} == 'cancel_failed'" class="alert alert-danger alert-dismissible fade show">Failed to cancel order. Please try again.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${param.error} == 'cancel_not_allowed'" class="alert alert-danger alert-dismissible fade show">This order cannot be cancelled. It may have already been delivered or cancelled.<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
+        <div th:if="${aiError}" class="alert alert-danger" th:text="${aiError}"></div>
+
+        <div class="tab-content">
+
+            <!-- NEW REQUEST TAB -->
+            <div class="tab-pane fade show active" id="new-request">
+                <h3 class="fw-bold mb-4"><i class="bi bi-plus-circle"></i> Create Request</h3>
+                <div class="row g-4">
+                    <div class="col-md-6">
+                        <div class="card p-4 shadow-sm border-0 h-100">
+                            <h5 class="text-primary fw-bold"><i class="bi bi-search"></i> Manual Search</h5>
+                            <p class="text-muted small">Search the grid for medicines or blood.</p>
+                            <form th:action="@{/user/search}" method="post" class="d-flex mt-2">
+                                <input type="text" name="query" class="form-control me-2" placeholder="e.g. Paracetamol, O-Negative" required>
+                                <button type="submit" class="btn btn-primary">Search</button>
+                            </form>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="card p-4 shadow-sm border-0 bg-dark text-white h-100">
+                            <h5 class="text-info fw-bold"><i class="bi bi-robot"></i> AI Prescription Scan</h5>
+                            <p class="text-light small">Upload a doctor's slip. AI will extract the medicines.</p>
+                            <form th:action="@{/user/ai-upload}" method="post" enctype="multipart/form-data" class="mt-2">
+                                <input type="file" name="file" class="form-control mb-2" accept="image/*" required>
+                                <button type="submit" class="btn btn-info fw-bold w-100 text-dark">Scan & Find</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Search Results -->
+                <div th:if="${searchError}" class="alert alert-danger mt-4" th:text="${searchError}"></div>
+                <div th:if="${searchResults != null}" class="mt-5">
+                    <h4>Grid Results for "<span class="text-primary" th:text="${searchQuery}"></span>"</h4>
+                    <div class="row g-3 mt-2">
+                        <div class="col-md-4" th:each="result : ${searchResults}">
+                            <div class="card shadow-sm border-success h-100">
+                                <div class="card-body">
+                                    <h5 class="fw-bold text-success" th:text="${result.itemName}">Medicine</h5>
+                                    <p class="mb-1"><i class="bi bi-hospital"></i> <span th:text="${result.facilityName}">Pharmacy</span></p>
+                                    <p class="mb-1"><i class="bi bi-geo-alt"></i> <span th:text="${result.distanceKm}">0</span> km away</p>
+                                    <h4 class="mt-3 fw-bold">₹<span th:text="${result.price}">0</span></h4>
+
+                                    <button type="button" class="btn btn-outline-primary w-100 mt-2 add-to-cart-btn"
+                                            th:data-facility="${result.facilityName}"
+                                            th:data-item="${result.itemName}"
+                                            th:data-price="${result.price}"
+                                            onclick="handleAddToCart(this)">
+                                        <i class="bi bi-cart-plus"></i> Add to Cart
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SHOPPING CART TAB -->
+            <div class="tab-pane fade" id="cart">
+                <h3 class="fw-bold mb-4"><i class="bi bi-cart3"></i> Shopping Cart</h3>
+
+                <div class="row">
+                    <!-- Cart Items -->
+                    <div class="col-md-6">
+                        <div class="card shadow-sm border-0">
+                            <div class="card-header bg-primary text-white">
+                                <h5 class="mb-0"><i class="bi bi-bag-check"></i> Cart Items</h5>
+                            </div>
+                            <div class="card-body" id="cartItems">
+                                <p class="text-muted text-center py-4" id="emptyCartMessage">
+                                    <i class="bi bi-cart-x fs-1"></i><br>
+                                    Your cart is empty. Search for medicines to add.
+                                </p>
+                            </div>
+                            <div class="card-footer bg-white" id="cartTotal" style="display: none;">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <h5 class="mb-0">Total:</h5>
+                                    <h4 class="mb-0 text-success fw-bold">₹<span id="totalAmount">0</span></h4>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Checkout Form -->
+                    <div class="col-md-6">
+                        <div class="card shadow-sm border-0">
+                            <div class="card-header bg-success text-white">
+                                <h5 class="mb-0"><i class="bi bi-geo-alt-fill"></i> Delivery Details</h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="checkoutForm" th:action="@{/user/order/place-cart}" method="post" onsubmit="return validateCheckout()">
+                                    <!-- Hidden cart data -->
+                                    <input type="hidden" name="cartData" id="cartDataInput">
+                                    <input type="hidden" name="dropOffLatitude" id="checkoutDropOffLat">
+                                    <input type="hidden" name="dropOffLongitude" id="checkoutDropOffLng">
+
+                                    <!-- Receiver Details -->
+                                    <h6 class="fw-bold text-primary mb-3"><i class="bi bi-person-badge"></i> Receiver Information</h6>
+                                    <div class="mb-3">
+                                        <label class="form-label small">Receiver's Name</label>
+                                        <input type="text" name="receiverName" class="form-control" placeholder="Who will receive the delivery?" required>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label small">Receiver's Phone</label>
+                                        <input type="tel" name="receiverPhone" class="form-control" placeholder="10-digit mobile number" pattern="[0-9]{10}" required>
+                                    </div>
+
+                                    <!-- Urgency Toggle -->
+                                    <div class="form-check mb-3 bg-light p-3 rounded border">
+                                        <input class="form-check-input ms-1" type="checkbox" name="isUrgent" value="true" id="cartUrgentCheck">
+                                        <label class="form-check-label text-danger fw-bold ms-2" for="cartUrgentCheck">
+                                            <i class="bi bi-lightning-fill"></i> URGENT SOS (+₹100)
+                                        </label>
+                                    </div>
+
+                                    <!-- Drop-off Map -->
+                                    <h6 class="fw-bold text-info mb-3"><i class="bi bi-pin-map-fill"></i> Drop-off Location</h6>
+                                    <p class="text-muted small">Click on the map to set exact drop-off point (e.g., "Emergency Room Gate 3")</p>
+                                    <div id="cartDropOffMap" style="height: 300px; width: 100%; border-radius: 8px;" class="border shadow-sm mb-3"></div>
+                                    <p class="small mb-3" id="cartLocationStatus">
+                                        <i class="bi bi-exclamation-circle text-warning"></i> Please click on the map to set your drop-off location.
+                                    </p>
+
+                                    <button type="submit" class="btn btn-success w-100 fw-bold btn-lg" id="placeOrderBtn" disabled>
+                                        <i class="bi bi-send-fill"></i> Place Order
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ACTIVE TRACKING TAB -->
+            <div class="tab-pane fade" id="tracking">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <h3 class="fw-bold mb-0 text-warning"><i class="bi bi-geo-alt"></i> Active Tracking</h3>
+                    <button class="btn btn-outline-primary btn-sm" onclick="refreshTrackingMaps()" title="Refresh live tracking maps">
+                        <i class="bi bi-arrow-clockwise"></i> Refresh Maps
+                    </button>
+                </div>
+                <div class="row g-3">
+                    <th:block th:each="order : ${myOrders}">
+                        <div class="col-md-6" th:if="${order.status != 'DELIVERED' and order.status != 'CANCELLED'}">
+                            <div class="card shadow-sm border-0 tracking-card h-100">
+                                <div class="card-body">
+                                    <div class="d-flex justify-content-between align-items-start">
+                                        <div>
+                                            <h5 class="fw-bold mb-0" th:text="${order.requestedItem}">Item</h5>
+                                            <p class="text-muted small mb-2">Order #<span th:text="${order.id}"></span></p>
+                                        </div>
+                                        <span class="badge bg-warning text-dark px-3 py-2" th:if="${order.status == 'PENDING' || order.status == 'BROADCASTING'}">Finding Facility...</span>
+                                        <span class="badge bg-info px-3 py-2" th:if="${order.status == 'ACCEPTED_BY_FACILITY'}">Being Prepared</span>
+                                        <span class="badge bg-secondary px-3 py-2" th:if="${order.status == 'READY_FOR_PICKUP'}">Waiting for Rider</span>
+                                        <span class="badge bg-purple px-3 py-2" th:if="${order.status == 'RIDER_ASSIGNED'}" style="background-color: #6f42c1;">Rider Assigned</span>
+                                        <span class="badge bg-primary px-3 py-2" th:if="${order.status == 'IN_TRANSIT'}">Rider En Route</span>
+                                    </div>
+
+                                    <hr>
+                                    <p class="mb-1"><i class="bi bi-hospital text-danger"></i> From: <span class="fw-bold" th:text="${order.facility != null ? order.facility.facilityName : 'Broadcasting to Network...'}">Facility</span></p>
+                                    <p class="mb-1" th:if="${order.receiverName != null}"><i class="bi bi-person-check text-success"></i> Receiver: <span th:text="${order.receiverName}">Name</span> (<span th:text="${order.receiverPhone}">Phone</span>)</p>
+                                    <p class="mb-3"><i class="bi bi-cash-coin text-success"></i> Total: ₹<span th:text="${order.totalCost}">0</span></p>
+
+
+                                    <!-- Rider Info Card for RIDER_ASSIGNED or IN_TRANSIT -->
+                                    <div th:if="${order.status == 'RIDER_ASSIGNED' || order.status == 'IN_TRANSIT'}" class="rider-info-card text-white p-3 rounded mb-3">
+                                        <h6 class="fw-bold mb-2"><i class="bi bi-bicycle"></i> Your Rider</h6>
+                                        <p class="mb-1"><i class="bi bi-person"></i> <span th:text="${order.rider.name}">Rider Name</span></p>
+                                        <p class="mb-2"><i class="bi bi-telephone"></i> <span th:text="${order.rider.mobileNumber}">Mobile</span></p>
+                                        <a th:href="|tel:${order.rider.mobileNumber}|" class="btn btn-light btn-sm fw-bold">
+                                            <i class="bi bi-telephone-fill text-success"></i> Call Rider
+                                        </a>
+                                    </div>
+
+                                    <!-- Cancel Order Button for eligible statuses -->
+                                    <div th:if="${order.status == 'PENDING' || order.status == 'BROADCASTING' || order.status == 'ACCEPTED_BY_FACILITY' || order.status == 'READY_FOR_PICKUP'}" class="mt-3">
+                                        <form th:action="@{/user/order/cancel/{id}(id=${order.id})}" method="post" onsubmit="return confirm('Are you sure you want to cancel this order?');">
+                                            <button type="submit" class="btn btn-outline-danger w-100 fw-bold">
+                                                <i class="bi bi-x-circle"></i> Cancel Order
+                                            </button>
+                                        </form>
+                                    </div>
+
+                                    <!-- Live Tracking Map for IN_TRANSIT -->
+                                    <div th:if="${order.status == 'IN_TRANSIT'}" class="text-center p-3 rounded bg-white border">
+                                        <h6 class="fw-bold text-primary mb-3">
+                                            <i class="bi bi-broadcast"></i> Live Location
+                                            <small class="text-muted ms-2" th:id="|wsStatus-${order.id}|">
+                                                <i class="bi bi-wifi text-success"></i> Connected
+                                            </small>
+                                        </h6>
+                                        <div th:id="|trackingMap-${order.id}|" style="height: 250px; width: 100%; border-radius: 8px;" class="border shadow-sm mb-3"></div>
+                                        <hr>
+                                        <p class="mb-2 text-dark fw-bold"><i class="bi bi-shield-check"></i> Secure Delivery Code</p>
+                                        <div class="otp-box text-primary fw-bold p-2 mx-auto rounded" style="max-width: 150px;" th:text="${order.deliveryCode}">0000</div>
+                                        <p class="text-muted small mt-2">Share this code with the rider upon delivery</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </th:block>
+
+                    <div class="col-12" th:if="${#lists.isEmpty(myOrders.?[status != 'DELIVERED' and status != 'CANCELLED'])}">
+                        <div class="alert alert-light border text-center p-5">
+                            <i class="bi bi-box-seam fs-1 text-muted"></i>
+                            <h5 class="mt-3 text-muted">No active orders to track.</h5>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ORDER HISTORY TAB -->
+            <div class="tab-pane fade" id="history">
+                <h3 class="fw-bold mb-4 text-secondary"><i class="bi bi-clock-history"></i> Order History</h3>
+                <div class="card border-0 shadow-sm rounded-4 overflow-hidden">
+                    <table class="table table-hover mb-0 bg-white">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Order ID</th>
+                                <th>Item</th>
+                                <th>Facility</th>
+                                <th>Cost</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <th:block th:each="order : ${myOrders}">
+                                <tr th:if="${order.status == 'DELIVERED' or order.status == 'CANCELLED'}">
+                                    <td class="text-muted">#<span th:text="${order.id}"></span></td>
+                                    <td class="fw-bold" th:text="${order.requestedItem}">Item</td>
+                                    <td th:text="${order.facility != null ? order.facility.facilityName : 'N/A'}">Facility</td>
+                                    <td>₹<span th:text="${order.totalCost}">0</span></td>
+                                    <td>
+                                        <span th:if="${order.status == 'DELIVERED'}" class="badge bg-success"><i class="bi bi-check-circle"></i> Delivered</span>
+                                        <span th:if="${order.status == 'CANCELLED'}" class="badge bg-danger"><i class="bi bi-x-circle"></i> Cancelled</span>
+                                    </td>
+                                </tr>
+                            </th:block>
+                        </tbody>
+                    </table>
+                    <div th:if="${#lists.isEmpty(myOrders.?[status == 'DELIVERED' or status == 'CANCELLED'])}" class="text-center text-muted p-5">
+                        <i class="bi bi-inbox fs-1"></i>
+                        <p class="mt-2 mb-0">No order history yet.</p>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.5.1/sockjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+<script th:inline="javascript">
+    // ============ SHOPPING CART LOGIC ============
+    var cart = [];
+
+    // Notification function
+    function showNotification(message, type = 'info') {
+        // Create notification element
+        var alertType = 'info';
+        if (type === 'success') alertType = 'success';
+        else if (type === 'error' || type === 'danger') alertType = 'danger';
+        else if (type === 'warning') alertType = 'warning';
+
+        var notification = document.createElement('div');
+        notification.className = 'alert alert-' + alertType + ' alert-dismissible fade show position-fixed';
+        notification.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px;';
+        notification.innerHTML = message + '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
+
+        document.body.appendChild(notification);
+
+        // Auto-remove after 5 seconds for errors, 3 seconds for others
+        setTimeout(function() {
+            if (notification.parentNode) {
+                notification.remove();
+            }
+        }, (type === 'error' || type === 'danger') ? 5000 : 3000);
+    }
+
+    // Handle add to cart button clicks with improved error handling
+    function handleAddToCart(button) {
+        try {
+            var facilityName = button.dataset.facility;
+            var itemName = button.dataset.item;
+            var price = button.dataset.price;
+
+            // Validate required data
+            if (!facilityName || !itemName || !price) {
+                console.error('Missing button data:', { facilityName, itemName, price });
+                showNotification('Error: Missing item information. Please refresh the page.', 'error');
+                return;
+            }
+
+            // Add visual feedback without disabling button
+            var originalContent = button.innerHTML;
+            button.innerHTML = '<i class="spinner-border spinner-border-sm"></i> Adding...';
+
+            // Call add to cart function immediately
+            try {
+                addToCart(facilityName, itemName, price);
+
+                // Show success feedback
+                button.innerHTML = '<i class="bi bi-check"></i> Added!';
+                setTimeout(function() {
+                    if (button.parentNode) { // Check if button still exists
+                        button.innerHTML = originalContent;
+                    }
+                }, 1500);
+
+            } catch (error) {
+                console.error('Error in addToCart:', error);
+                button.innerHTML = originalContent;
+                showNotification('Failed to add item to cart. Please try again.', 'error');
+            }
+
+        } catch (error) {
+            console.error('Error handling add to cart:', error);
+            showNotification('An unexpected error occurred. Please refresh the page.', 'error');
+        }
+    }
+
+    function addToCart(facilityName, itemName, price) {
+        try {
+            // Validate inputs
+            if (!facilityName || !itemName || !price) {
+                console.error('Invalid cart item data:', { facilityName, itemName, price });
+                showNotification('Error: Failed to add item to cart. Invalid item data.', 'error');
+                return false;
+            }
+
+            // Parse price to ensure it's a number
+            var parsedPrice = parseFloat(price);
+            if (isNaN(parsedPrice)) {
+                console.error('Invalid price:', price);
+                showNotification('Error: Invalid price data.', 'error');
+                return false;
+            }
+
+            // Check if item already in cart
+            var existingItemIndex = -1;
+            for (var i = 0; i < cart.length; i++) {
+                if (cart[i].facilityName === facilityName && cart[i].itemName === itemName) {
+                    existingItemIndex = i;
+                    break;
+                }
+            }
+
+            if (existingItemIndex >= 0) {
+                cart[existingItemIndex].quantity++;
+                console.log('Updated quantity for existing item:', cart[existingItemIndex]);
+            } else {
+                var newItem = {
+                    facilityName: facilityName,
+                    itemName: itemName,
+                    price: parsedPrice,
+                    quantity: 1
+                };
+                cart.push(newItem);
+                console.log('Added new item to cart:', newItem);
+            }
+
+            updateCartDisplay();
+
+            // Show success notification
+            showNotification(itemName + ' added to cart!', 'success');
+
+            // Auto-switch to cart tab only for the first item
+            if (cart.length === 1) {
+                setTimeout(function() {
+                    var cartTab = document.querySelector('[data-bs-target="#cart"]');
+                    if (cartTab) {
+                        var tabInstance = new bootstrap.Tab(cartTab);
+                        tabInstance.show();
+                    }
+                }, 800);
+            }
+
+            return true;
+
+        } catch (error) {
+            console.error('Error adding to cart:', error);
+            showNotification('Failed to add item to cart. Please try again.', 'error');
+            return false;
+        }
+    }
+
+    function removeFromCart(index) {
+        cart.splice(index, 1);
+        updateCartDisplay();
+    }
+
+    function updateCartDisplay() {
+        var cartItemsDiv = document.getElementById('cartItems');
+        var cartCount = document.getElementById('cartCount');
+        var cartTotal = document.getElementById('cartTotal');
+        var totalAmountSpan = document.getElementById('totalAmount');
+        var placeOrderBtn = document.getElementById('placeOrderBtn');
+        var cartDataInput = document.getElementById('cartDataInput');
+
+        if (cart.length === 0) {
+            cartItemsDiv.innerHTML = '<p class="text-muted text-center py-4" id="emptyCartMessage"><i class="bi bi-cart-x fs-1"></i><br>Your cart is empty. Search for medicines to add.</p>';
+            cartCount.textContent = '0';
+            cartTotal.style.display = 'none';
+            placeOrderBtn.disabled = true;
+            return;
+        }
+
+        var html = '';
+        var total = 0;
+        var totalItems = 0;
+
+        cart.forEach(function(item, index) {
+            var itemTotal = item.price * item.quantity;
+            total += itemTotal;
+            totalItems += item.quantity;
+            html += '<div class="cart-item bg-light p-3 rounded mb-2">' +
+                '<div class="d-flex justify-content-between align-items-start">' +
+                '<div>' +
+                '<h6 class="fw-bold mb-1">' + item.itemName + '</h6>' +
+                '<p class="text-muted small mb-1"><i class="bi bi-hospital"></i> ' + item.facilityName + '</p>' +
+                '<p class="mb-0"><span class="text-success fw-bold">₹' + item.price + '</span> × ' + item.quantity + ' = <span class="fw-bold">₹' + itemTotal + '</span></p>' +
+                '</div>' +
+                '<button class="btn btn-sm btn-outline-danger" onclick="removeFromCart(' + index + ')">' +
+                '<i class="bi bi-trash"></i>' +
+                '</button>' +
+                '</div>' +
+                '</div>';
+        });
+
+        cartItemsDiv.innerHTML = html;
+        cartCount.textContent = totalItems;
+        totalAmountSpan.textContent = total;
+        cartTotal.style.display = 'block';
+
+        // Store cart data as JSON for form submission
+        cartDataInput.value = JSON.stringify(cart);
+
+        // Enable place order button only if drop-off location is set
+        checkCanPlaceOrder();
+    }
+
+    // ============ DROP-OFF MAP LOGIC ============
+    var cartDropOffMap = null;
+    var cartDropOffMarker = null;
+    var currentLocationMarker = null;
+    var dropOffLat = null;
+    var dropOffLng = null;
+    var userCurrentLat = null;
+    var userCurrentLng = null;
+
+    // Function to calculate distance between two coordinates in KM
+    function calculateDistance(lat1, lng1, lat2, lng2) {
+        var R = 6371; // Radius of Earth in kilometers
+        var dLat = (lat2 - lat1) * Math.PI / 180;
+        var dLng = (lng2 - lng1) * Math.PI / 180;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        var distance = R * c;
+        return distance;
+    }
+
+    function initCartDropOffMap() {
+        if (cartDropOffMap) return;
+
+        cartDropOffMap = L.map('cartDropOffMap').setView([28.6139, 77.2090], 13); // Default to Delhi
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(cartDropOffMap);
+
+        // Try to get user's current location
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(function(position) {
+                userCurrentLat = position.coords.latitude;
+                userCurrentLng = position.coords.longitude;
+                cartDropOffMap.setView([userCurrentLat, userCurrentLng], 15);
+
+                // Add current location marker
+                currentLocationMarker = L.marker([userCurrentLat, userCurrentLng], {
+                    icon: L.divIcon({
+                        className: 'current-location-marker',
+                        html: '<div style="background: #dc3545; border-radius: 50%; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-person-fill text-white" style="font-size: 16px;"></i></div>',
+                        iconSize: [32, 32],
+                        iconAnchor: [16, 32]
+                    })
+                }).addTo(cartDropOffMap).bindPopup('<b>Your Current Location</b>');
+
+                // Add 2km radius circle
+                L.circle([userCurrentLat, userCurrentLng], {
+                    color: '#0d6efd',
+                    fillColor: '#0d6efd',
+                    fillOpacity: 0.1,
+                    radius: 2000 // 2km in meters
+                }).addTo(cartDropOffMap);
+
+            }, function(error) {
+                console.warn('Could not get current location:', error);
+                showNotification('Could not get your location. Please enable location services for accurate delivery.', 'warning');
+            });
+        } else {
+            showNotification('Geolocation is not supported by this browser.', 'warning');
+        }
+
+        cartDropOffMap.on('click', function(e) {
+            var clickedLat = e.latlng.lat;
+            var clickedLng = e.latlng.lng;
+
+            // Validate distance if current location is available
+            if (userCurrentLat && userCurrentLng) {
+                var distance = calculateDistance(userCurrentLat, userCurrentLng, clickedLat, clickedLng);
+
+                if (distance > 2) {
+                    showNotification('Drop-off location must be within 2km of your current location. Selected location is ' + distance.toFixed(2) + 'km away.', 'error');
+                    document.getElementById('cartLocationStatus').innerHTML = '<i class="bi bi-exclamation-triangle-fill text-danger"></i> Location too far! Must be within 2km of your current location.';
+                    return;
+                }
+            }
+
+            dropOffLat = clickedLat;
+            dropOffLng = clickedLng;
+
+            // Remove previous marker
+            if (cartDropOffMarker) {
+                cartDropOffMap.removeLayer(cartDropOffMarker);
+            }
+
+            // Add new marker with custom icon
+            cartDropOffMarker = L.marker([dropOffLat, dropOffLng], {
+                icon: L.divIcon({
+                    className: 'dropoff-marker',
+                    html: '<div style="background: #28a745; border-radius: 50%; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-geo-alt-fill text-white" style="font-size: 20px;"></i></div>',
+                    iconSize: [40, 40],
+                    iconAnchor: [20, 40],
+                    popupAnchor: [0, -40]
+                })
+            }).addTo(cartDropOffMap);
+
+            var distanceText = '';
+            if (userCurrentLat && userCurrentLng) {
+                var distance = calculateDistance(userCurrentLat, userCurrentLng, dropOffLat, dropOffLng);
+                distanceText = '<br>Distance: ' + distance.toFixed(2) + 'km from your location';
+            }
+
+            cartDropOffMarker.bindPopup('<b>Drop-off Location</b><br>Lat: ' + dropOffLat.toFixed(6) + '<br>Lng: ' + dropOffLng.toFixed(6) + distanceText).openPopup();
+
+            // Set hidden inputs
+            document.getElementById('checkoutDropOffLat').value = dropOffLat;
+            document.getElementById('checkoutDropOffLng').value = dropOffLng;
+
+            // Update status
+            document.getElementById('cartLocationStatus').innerHTML = '<i class="bi bi-check-circle-fill text-success"></i> Drop-off location set successfully!';
+
+            checkCanPlaceOrder();
+        });
+    }
+
+    function checkCanPlaceOrder() {
+        var placeOrderBtn = document.getElementById('placeOrderBtn');
+        if (cart.length > 0 && dropOffLat && dropOffLng) {
+            placeOrderBtn.disabled = false;
+        } else {
+            placeOrderBtn.disabled = true;
+        }
+    }
+
+    // Validate checkout form before submission
+    function validateCheckout() {
+        try {
+            // Check if cart has items
+            if (cart.length === 0) {
+                showNotification('Your cart is empty. Please add items before placing an order.', 'error');
+                return false;
+            }
+
+            // Check if drop-off location is set
+            if (!dropOffLat || !dropOffLng) {
+                showNotification('Please select a drop-off location on the map before placing the order.', 'error');
+                return false;
+            }
+
+            // Check receiver name
+            var receiverName = document.querySelector('input[name="receiverName"]').value.trim();
+            if (!receiverName) {
+                showNotification('Please enter the receiver\'s name.', 'error');
+                return false;
+            }
+
+            // Check receiver phone
+            var receiverPhone = document.querySelector('input[name="receiverPhone"]').value.trim();
+            if (!receiverPhone || receiverPhone.length !== 10) {
+                showNotification('Please enter a valid 10-digit phone number.', 'error');
+                return false;
+            }
+
+            // Validate phone number format
+            if (!/^\d{10}$/.test(receiverPhone)) {
+                showNotification('Phone number must contain only digits and be exactly 10 digits long.', 'error');
+                return false;
+            }
+
+            // Show loading state
+            var submitBtn = document.getElementById('placeOrderBtn');
+            var originalText = submitBtn.innerHTML;
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="spinner-border spinner-border-sm"></i> Placing Order...';
+
+            // Reset button after 10 seconds in case of server issues
+            setTimeout(function() {
+                if (submitBtn.disabled) {
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = originalText;
+                }
+            }, 10000);
+
+            return true;
+
+        } catch (error) {
+            console.error('Error validating checkout:', error);
+            showNotification('An error occurred while validating the form. Please try again.', 'error');
+            return false;
+        }
+    }
+
+    // Initialize cart map when cart tab is shown
+    document.getElementById('pills-tab').addEventListener('shown.bs.tab', function (event) {
+        if (event.target.getAttribute('data-bs-target') === '#cart') {
+            setTimeout(initCartDropOffMap, 100);
+        }
+    });
+
+    // ============ LIVE TRACKING LOGIC ============
+    // Populate deliveries array with server data
+    var deliveries = [];
+
+    // Parse deliveries from Thymeleaf model safely
+    try {
+        var rawDeliveries = /*[[${myOrdersForJs}]]*/ [];
+        if (rawDeliveries && Array.isArray(rawDeliveries)) {
+            deliveries = rawDeliveries;
+            console.log('Loaded deliveries from server:', deliveries);
+        }
+    } catch (error) {
+        console.error('Error parsing deliveries from server:', error);
+        deliveries = [];
+    }
+
+    // Keep all non-delivered orders for tracking display
+    var activeOrders = deliveries.filter(function(order) {
+        return order.status !== 'DELIVERED';
+    });
+
+    // Filter IN_TRANSIT orders with complete data for live map tracking
+    var transitOrders = deliveries.filter(function(order) {
+        return order.status === 'IN_TRANSIT' &&
+               order.dropLat != null && order.dropLat !== undefined &&
+               order.dropLng != null && order.dropLng !== undefined &&
+               order.riderId != null && order.riderId !== undefined;
+    });
+
+    console.log('Active orders for tracking:', activeOrders);
+    console.log('IN_TRANSIT orders for live map:', transitOrders);
+
+
+    function initTrackingMaps() {
+        console.log('Initializing tracking maps. Transit orders:', transitOrders);
+        if (!transitOrders || transitOrders.length === 0) {
+            console.log('No IN_TRANSIT deliveries found for live tracking');
+            return;
+        }
+
+        transitOrders.forEach(function(order) {
+            if (order.status === 'IN_TRANSIT' && order.dropLat && order.dropLng && order.riderId) {
+                console.log('Initializing map for order:', order.orderId);
+                initSingleTrackingMap(order.orderId, order.dropLat, order.dropLng, order.riderId);
+            } else {
+                console.log('Skipping order due to missing data:', order.orderId, order);
+            }
+        });
+    }
+
+    function initSingleTrackingMap(orderId, dropLat, dropLng, riderId) {
+        var mapElementId = 'trackingMap-' + orderId;
+        var mapElement = document.getElementById(mapElementId);
+
+        if (!mapElement) {
+            console.error('Map element not found:', mapElementId);
+            return;
+        }
+
+        if (mapElement.hasAttribute('data-initialized')) {
+            console.log('Map already initialized:', mapElementId);
+            return;
+        }
+
+        console.log('Creating tracking map for order:', orderId, 'Drop location:', dropLat, dropLng);
+        mapElement.setAttribute('data-initialized', 'true');
+
+        // Ensure Leaflet is loaded
+        if (typeof L === 'undefined') {
+            console.error('Leaflet library not loaded');
+            mapElement.innerHTML = '<div class="text-center text-danger p-3">Map library failed to load. Please refresh the page.</div>';
+            return;
+        }
+
+        try {
+            var trackingMap = L.map(mapElementId).setView([dropLat, dropLng], 15);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors',
+                maxZoom: 19
+            }).addTo(trackingMap);
+
+            // Add drop-off marker
+            var dropOffMarker = L.marker([dropLat, dropLng], {
+                icon: L.divIcon({
+                    className: 'dropoff-marker',
+                    html: '<div style="background: #28a745; border-radius: 50%; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-geo-alt-fill text-white" style="font-size: 18px;"></i></div>',
+                    iconSize: [36, 36],
+                    iconAnchor: [18, 36]
+                })
+            }).addTo(trackingMap).bindPopup('<b>Your Drop-off Location</b>');
+
+            // Connect to WebSocket for rider tracking
+            try {
+                console.log('Connecting to WebSocket for rider tracking...');
+                var socket = new SockJS('/ws');
+                var stompClient = Stomp.over(socket);
+
+                // Enable debug logging for troubleshooting
+                stompClient.debug = function(str) {
+                    console.log('WebSocket Debug:', str);
+                };
+
+                var riderMarker = null;
+
+                stompClient.connect({}, function (frame) {
+                    console.log('✅ Connected to rider tracking for order:', orderId);
+
+                    // Update connection status indicator
+                    var statusElement = document.getElementById('wsStatus-' + orderId);
+                    if (statusElement) {
+                        statusElement.innerHTML = '<i class="bi bi-wifi text-success"></i> Connected';
+                    }
+
+                    // Subscribe to both topics with error handling
+                    try {
+                        stompClient.subscribe('/topic/nearby-riders', function (message) {
+                            handleRiderUpdate(message, riderId, trackingMap, dropLat, dropLng);
+                        }, function(error) {
+                            console.error('Error subscribing to nearby-riders:', error);
+                        });
+
+                        stompClient.subscribe('/topic/global-riders', function (message) {
+                            handleRiderUpdate(message, riderId, trackingMap, dropLat, dropLng);
+                        }, function(error) {
+                            console.error('Error subscribing to global-riders:', error);
+                        });
+
+                        console.log('Successfully subscribed to rider location topics');
+
+                    } catch (subscribeError) {
+                        console.error('Error setting up subscriptions:', subscribeError);
+                    }
+
+                    function handleRiderUpdate(message, targetRiderId, map, dropLat, dropLng) {
+                        try {
+                            var riderData = JSON.parse(message.body);
+                            console.log('📍 Received rider update:', riderData);
+
+                            // Only show the assigned rider for this order
+                            if (riderData.riderId == targetRiderId) {
+                                console.log('✅ Updating map for assigned rider:', targetRiderId);
+                                var riderLat = parseFloat(riderData.latitude);
+                                var riderLng = parseFloat(riderData.longitude);
+
+                                if (isNaN(riderLat) || isNaN(riderLng)) {
+                                    console.error('Invalid rider coordinates:', riderData);
+                                    return;
+                                }
+
+                                if (riderMarker) {
+                                    riderMarker.setLatLng([riderLat, riderLng]);
+                                    console.log('Updated rider position to:', riderLat, riderLng);
+                                } else {
+                                    riderMarker = L.marker([riderLat, riderLng], {
+                                        icon: L.divIcon({
+                                            className: 'rider-marker',
+                                            html: '<div style="background: #007bff; border-radius: 50%; padding: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.3);"><i class="bi bi-bicycle text-white" style="font-size: 18px;"></i></div>',
+                                            iconSize: [36, 36],
+                                            iconAnchor: [18, 18]
+                                        })
+                                    }).addTo(map).bindPopup('<b>Your Rider</b><br>' + (riderData.riderName || riderData.name || 'Rider ' + targetRiderId));
+
+                                    console.log('Created new rider marker at:', riderLat, riderLng);
+                                }
+
+                                // Fit bounds to show both markers with padding
+                                var bounds = L.latLngBounds([
+                                    [dropLat, dropLng],
+                                    [riderLat, riderLng]
+                                ]);
+                                map.fitBounds(bounds, { padding: [20, 20] });
+                            }
+                        } catch (error) {
+                            console.error('❌ Error handling rider update:', error);
+                        }
+                    }
+                }, function(error) {
+                    console.error('❌ WebSocket connection failed for order:', orderId, error);
+
+                    // Update connection status indicator
+                    var statusElement = document.getElementById('wsStatus-' + orderId);
+                    if (statusElement) {
+                        statusElement.innerHTML = '<i class="bi bi-wifi-off text-danger"></i> Disconnected';
+                    }
+
+                    var errorMsg = 'Connection failed.';
+                    if (error.code) {
+                        errorMsg += ' Code: ' + error.code;
+                    }
+                    mapElement.innerHTML = '<div class="text-center text-warning p-3"><i class="bi bi-exclamation-triangle"></i><br>Live tracking temporarily unavailable.<br>' + errorMsg + '<br><button class="btn btn-sm btn-outline-primary mt-2" onclick="location.reload()">Retry</button></div>';
+                });
+
+            } catch (wsError) {
+                console.error('❌ Error initializing WebSocket:', wsError);
+                mapElement.innerHTML = '<div class="text-center text-warning p-3"><i class="bi bi-exclamation-triangle"></i><br>Live tracking unavailable.<br>WebSocket initialization failed.<br><button class="btn btn-sm btn-outline-primary mt-2" onclick="location.reload()">Retry</button></div>';
+            }
+
+        } catch (mapError) {
+            console.error('Error creating map:', mapError);
+            mapElement.innerHTML = '<div class="text-center text-danger p-3"><i class="bi bi-exclamation-triangle"></i><br>Failed to load tracking map.<br>Please refresh the page.</div>';
+        }
+    }
+
+    // Function to refresh tracking maps
+    function refreshTrackingMaps() {
+        console.log('Refreshing tracking maps...');
+        showNotification('Refreshing live tracking maps...', 'info');
+
+        // Reset all initialized maps
+        transitOrders.forEach(function(order) {
+            if (order.status === 'IN_TRANSIT') {
+                var mapElementId = 'trackingMap-' + order.orderId;
+                var mapElement = document.getElementById(mapElementId);
+                if (mapElement) {
+                    mapElement.removeAttribute('data-initialized');
+                    mapElement.innerHTML = ''; // Clear existing content
+                }
+            }
+        });
+
+        // Reinitialize after a short delay
+        setTimeout(function() {
+            initTrackingMaps();
+            showNotification('Tracking maps refreshed successfully!', 'success');
+        }, 500);
+    }
+
+    // Initialize tracking maps when tab is shown
+    document.getElementById('pills-tab').addEventListener('shown.bs.tab', function (event) {
+        var target = event.target.getAttribute('data-bs-target');
+        if (target === '#tracking') {
+            console.log('Tracking tab shown, initializing maps...');
+            setTimeout(initTrackingMaps, 100);
+        } else if (target === '#cart') {
+            console.log('Cart tab shown, initializing cart drop-off map...');
+            setTimeout(function() {
+                initCartDropOffMap();
+                if (cartDropOffMap) {
+                    cartDropOffMap.invalidateSize();
+                }
+            }, 100);
+        }
+    });
+
+    // Auto-initialize if we're already on tracking tab and have transit orders
+    document.addEventListener('DOMContentLoaded', function() {
+        console.log('DOM loaded. Active orders:', activeOrders.length, 'Transit orders:', transitOrders.length);
+
+        // Connect to WebSocket for real-time order status updates
+        connectOrderStatusWebSocket();
+
+        if (transitOrders && transitOrders.length > 0) {
+            // Check if tracking tab is already active
+            var trackingTab = document.querySelector('[data-bs-target="#tracking"]');
+            if (trackingTab && trackingTab.classList.contains('active')) {
+                console.log('Tracking tab is active, initializing maps...');
+                setTimeout(initTrackingMaps, 500);
+            }
+        }
+    });
+
+    // Connect to WebSocket for order status updates
+    function connectOrderStatusWebSocket() {
+        try {
+            var socket = new SockJS('/ws');
+            var orderStompClient = Stomp.over(socket);
+            orderStompClient.debug = null;
+
+            orderStompClient.connect({}, function(frame) {
+                console.log('Connected to order status WebSocket');
+
+                // Subscribe to status updates for each active order
+                activeOrders.forEach(function(order) {
+                    orderStompClient.subscribe('/topic/order/' + order.orderId + '/status', function(message) {
+                        var statusUpdate = JSON.parse(message.body);
+                        console.log('Order status update:', statusUpdate);
+                        updateOrderStatusUI(statusUpdate);
+                    });
+                });
+            }, function(error) {
+                console.log('Order status WebSocket error:', error);
+            });
+        } catch (e) {
+            console.error('Error connecting to order status WebSocket:', e);
+        }
+    }
+
+    // Update order status in UI
+    function updateOrderStatusUI(statusUpdate) {
+        var orderId = statusUpdate.orderId;
+
+        // Find the order card and update its status badge
+        var orderCards = document.querySelectorAll('.tracking-card');
+        orderCards.forEach(function(card) {
+            var orderIdText = card.querySelector('p.text-muted.small');
+            if (orderIdText && orderIdText.textContent.includes('#' + orderId)) {
+                // Update status badge
+                var statusBadge = card.querySelector('.badge');
+                if (statusBadge) {
+                    switch (statusUpdate.status) {
+                        case 'BROADCASTING':
+                            statusBadge.className = 'badge bg-warning text-dark px-3 py-2';
+                            statusBadge.textContent = 'Finding Facility...';
+                            break;
+                        case 'ACCEPTED_BY_FACILITY':
+                            statusBadge.className = 'badge bg-info px-3 py-2';
+                            statusBadge.textContent = 'Being Prepared';
+                            break;
+                        case 'READY_FOR_PICKUP':
+                            statusBadge.className = 'badge bg-secondary px-3 py-2';
+                            statusBadge.textContent = 'Waiting for Rider';
+                            break;
+                        case 'PENDING_RIDER_ACCEPTANCE':
+                            statusBadge.className = 'badge bg-warning px-3 py-2';
+                            statusBadge.textContent = 'Assigning Rider...';
+                            break;
+                        case 'RIDER_ASSIGNED':
+                            statusBadge.className = 'badge bg-purple px-3 py-2';
+                            statusBadge.style.backgroundColor = '#6f42c1';
+                            statusBadge.textContent = 'Rider Assigned';
+                            break;
+                        case 'IN_TRANSIT':
+                            statusBadge.className = 'badge bg-primary px-3 py-2';
+                            statusBadge.textContent = 'Rider En Route';
+                            // Reload page to show live tracking map
+                            showNotification('Your order is now in transit! Refreshing for live tracking...', 'success');
+                            setTimeout(function() { location.reload(); }, 2000);
+                            break;
+                        case 'DELIVERED':
+                            statusBadge.className = 'badge bg-success px-3 py-2';
+                            statusBadge.textContent = 'Delivered!';
+                            showNotification('Your order has been delivered!', 'success');
+                            setTimeout(function() { location.reload(); }, 2000);
+                            break;
+                    }
+                }
+
+                // Update rider info if present
+                if (statusUpdate.riderName) {
+                    var riderInfoDiv = card.querySelector('.rider-info-card');
+                    if (riderInfoDiv) {
+                        riderInfoDiv.querySelector('span:first-of-type').textContent = statusUpdate.riderName;
+                        if (statusUpdate.riderPhone) {
+                            riderInfoDiv.querySelector('span:last-of-type').textContent = statusUpdate.riderPhone;
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Global error handling
+    window.addEventListener('error', function(event) {
+        console.error('JavaScript error occurred:', event.error);
+        showNotification('A JavaScript error occurred. Please refresh the page if functionality is not working properly.', 'error');
+    });
+
+    // Log cart and tracking initialization
+    console.log('User dashboard initialized with cart functionality and live tracking');
+    console.log('Available deliveries for tracking:', deliveries);
+</script>
+</body>
+</html>
